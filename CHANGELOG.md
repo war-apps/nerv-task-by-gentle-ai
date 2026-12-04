@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-04
+
+### Added
+
+- `nerv-task install` asks whether to change the configuration when the
+  installed plugin is already this version, instead of reinstalling
+  silently or running the wizard again.
+
 ## [1.1.3] - 2026-11-24
 
 ### Fixed
