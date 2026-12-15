@@ -34,3 +34,6 @@ Plan: `docs/superpowers/plans/2026-12-15-config-scopes-task.md` · Design: nerv-
 
 - L1 (2026-12-15, user): "sigamos con el paso 3". Earlier decisions are quoted in S1-S5.
 - L2: Steps 1 (kit v0.2.0) and 2 (nerv PR #221, merged) are done. The route is inline (no writer trigger: the units depend on each other).
+- L3 (incident, T2): the first `config show` tests set HOME and USERPROFILE but not AppData. On Windows, `aiworkflow.UserConfigDir` reads AppData, so the tests overwrote the real `%AppData%\ai-workflow\task.yaml`, which had no backup.
+  - Fix: `newScopeWorld` now points AppData and XDG_CONFIG_HOME into the fake home. The full suite left the real file's mtime and md5 unchanged.
+  - Recovery: a candidate was rebuilt by running `nerv migrate --user` on a copy of `config.yaml.bak-before-task-migration-20261116-143425` in `.assets/temp/.../recover`. The user approved ("si"); it was copied back. The test-written file was kept as `task.yaml.bak-test-leak-20261215`, and `configure --print` reads the restored file.
