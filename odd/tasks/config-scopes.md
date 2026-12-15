@@ -1,0 +1,36 @@
+# Configuration scopes — nerv-task (delivery step 3)
+
+Objective: nerv-task's `task.yaml` resolves from the global, repository and local files; every save can target one of them; `migrate` offers the clean-up.
+Branch: `feature/config-scopes` · Delivery: single PR to develop · Runner: `go test -count=1 ./...`
+Plan: `docs/superpowers/plans/2026-12-15-config-scopes-task.md` · Design: nerv-gentle-ai `docs/superpowers/specs/2026-12-15-config-scopes-design.md`
+
+## Specs
+
+- S1. "quiero configurar un repo un poco diferente al global por eso" — "el config.yaml, task.yaml y release.yaml":
+  - `.ai-workflow/task.yaml` and `.ai-workflow/task.local.yaml` override the global `task.yaml` key by key.
+  - The global file is the base of every initialized repository.
+- S2. "hagamos lo de los archivos .local, que el cli lo agregue al gitignore":
+  - Saving to the local file adds `.ai-workflow/*.local.yaml*` to `.gitignore`.
+  - Personal keys (`timer_store`, `stale_after_hours`, `rounding_minutes`, and the `scope: user` keys of a provider) are never read from the repository file.
+- S3. "vamos por la segunda": a `repo` or `local` save needs an initialized repository (`task.yaml` exists).
+- S4. The skill, `/task:setup` and the dispatcher read `nerv-task config show --json`. `configure` (`--set` and the wizard) offers the save scope.
+- S5. "la migracion se debe ofrecer":
+  - `nerv-task migrate [--user] [--dry-run]` moves personal keys out of the repository file, and moves `defaults:` into the top level of the global file.
+  - It never runs silently.
+
+## Tasks
+
+| ID | Specs | Route | Status | Commit |
+|---|---|---|---|---|
+| T1 kit v0.2.0, rules, paths, Initialized | S1-S3 | inline | pending | |
+| T2 `config show` | S1, S2, S4 | inline | pending | |
+| T3 `configure --set --scope`, `--cwd` | S1-S3 | inline | pending | |
+| T4 wizard scope | S3, S4 | inline | pending | |
+| T5 `migrate` | S5 | inline | pending | |
+| T6 prose and docs | S4 | inline | pending | |
+| T7 gate, manual check, record | S1-S5 | inline | pending | |
+
+## Log
+
+- L1 (2026-12-15, user): "sigamos con el paso 3". Earlier decisions are quoted in S1-S5.
+- L2: Steps 1 (kit v0.2.0) and 2 (nerv PR #221, merged) are done. The route is inline (no writer trigger: the units depend on each other).
