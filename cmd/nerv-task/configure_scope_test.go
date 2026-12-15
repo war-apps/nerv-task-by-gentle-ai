@@ -97,3 +97,53 @@ func TestConfigure_SetDefaultsToGlobal(t *testing.T) {
 		t.Error("unexpected repository backup")
 	}
 }
+
+func wizardIn(t *testing.T, stdin string, args ...string) (int, string, string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	opts := defaultCLIOptions()
+	opts.IsTerminal = func() bool { return true }
+	opts.Stdin = strings.NewReader(stdin)
+	code := runConfigureWithOptions(args, &stdout, &stderr, opts)
+	return code, stdout.String(), stderr.String()
+}
+
+func TestConfigure_WizardOnTerminalAsksScope(t *testing.T) {
+	w := newScopeWorld(t, true)
+	code, out, errOut := wizardIn(t, "l\n/t.json\n"+strings.Repeat("\n", 30), "--cwd", w.repo)
+	if code != 0 {
+		t.Fatalf("exit %d: %s\n%s", code, errOut, out)
+	}
+	if !strings.Contains(out, "Save to: [g]lobal, [l]ocal (only me) [g]: ") {
+		t.Errorf("no scope question:\n%s", out)
+	}
+	if data, err := os.ReadFile(w.local()); err != nil || !strings.Contains(string(data), "timer_store: /t.json") {
+		t.Errorf("local file = %q, %v", data, err)
+	}
+}
+
+func TestConfigure_WizardAnswersNeverAsksScope(t *testing.T) {
+	w := newScopeWorld(t, true)
+	answers := filepath.Join(t.TempDir(), "answers")
+	if err := os.WriteFile(answers, []byte("/t.json\n"+strings.Repeat("\n", 30)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := wizardIn(t, "", "--answers", answers, "--cwd", w.repo)
+	if code != 0 {
+		t.Fatalf("exit %d: %s\n%s", code, errOut, out)
+	}
+	if strings.Contains(out, "Save to:") {
+		t.Errorf("asked the scope with --answers:\n%s", out)
+	}
+	if data, err := os.ReadFile(w.global()); err != nil || !strings.Contains(string(data), "timer_store: /t.json") {
+		t.Errorf("global file = %q, %v", data, err)
+	}
+}
+
+func TestConfigure_WizardScopeRepoExits2(t *testing.T) {
+	w := newScopeWorld(t, true)
+	code, _, errOut := wizardIn(t, "", "--scope", "repo", "--cwd", w.repo)
+	if code != 2 || !strings.Contains(errOut, "the wizard sets personal keys only: use --scope local or --scope global") {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+}

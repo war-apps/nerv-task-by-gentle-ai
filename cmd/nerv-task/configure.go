@@ -86,6 +86,9 @@ func runConfigureWithOptions(args []string, stdout, stderr io.Writer, opts cliOp
 		fmt.Fprintf(stderr, "nerv-task configure: %v\n", err)
 		return 2
 	}
+	if opts.Runner == nil {
+		opts.Runner = runner.ExecRunner{}
+	}
 	deps := buildConfigureDeps(home, stdout)
 	deps.Runner = opts.Runner
 
@@ -101,20 +104,22 @@ func runConfigureWithOptions(args []string, stdout, stderr io.Writer, opts cliOp
 		}
 	}
 
-	if len(sets) > 0 {
-		dir := *cwdFlag
-		if dir == "" {
-			if dir, err = os.Getwd(); err != nil {
-				fmt.Fprintf(stderr, "nerv-task configure: %v\n", err)
-				return 1
-			}
-		}
-		paths, err := config.LayeredPaths(context.Background(), opts.Runner, home, goos(), dir)
-		if err != nil {
+	dir := *cwdFlag
+	if dir == "" {
+		if dir, err = os.Getwd(); err != nil {
 			fmt.Fprintf(stderr, "nerv-task configure: %v\n", err)
 			return 1
 		}
-		deps.Providers = discoverProvidersAt(paths.Root)
+	}
+	paths, err := config.LayeredPaths(context.Background(), opts.Runner, home, goos(), dir)
+	if err != nil {
+		fmt.Fprintf(stderr, "nerv-task configure: %v\n", err)
+		return 1
+	}
+	deps.Paths, deps.Scope = paths, layered.Layer(*scopeFlag)
+	deps.Providers = discoverProvidersAt(paths.Root)
+
+	if len(sets) > 0 {
 		for _, kv := range sets {
 			result, err := configure.SetScoped(deps, paths, scope, kv)
 			switch {
@@ -157,9 +162,10 @@ func runConfigureWithOptions(args []string, stdout, stderr io.Writer, opts cliOp
 			fmt.Fprintf(stderr, "nerv-task configure: %v\n", err)
 			return 2
 		}
-		return runConfigureWizard(deps, in, stdout, stderr)
+		return runConfigureWizard(deps, in, stdout, stderr, dir)
 	case opts.IsTerminal != nil && opts.IsTerminal():
-		return runConfigureWizard(deps, opts.Stdin, stdout, stderr)
+		deps.AskScope = true
+		return runConfigureWizard(deps, opts.Stdin, stdout, stderr, dir)
 	default:
 		if code := printConfigure(deps, stdout, stderr, false); code != 0 {
 			return code
@@ -171,9 +177,19 @@ func runConfigureWithOptions(args []string, stdout, stderr io.Writer, opts cliOp
 
 // runConfigureWizard runs the interactive wizard against in, reporting
 // ErrInputClosed (a genuinely exhausted reader, such as an --answers
-// file that ran out) as a refusal that wrote nothing.
-func runConfigureWizard(deps configure.Deps, in io.Reader, stdout, stderr io.Writer) int {
-	if _, err := configure.RunWizard(deps, in, stdout); err != nil {
+// file that ran out) as a refusal that wrote nothing. A --scope the
+// wizard cannot use exits 2 (repo: its keys are personal) or 1 (dir is
+// not initialized).
+func runConfigureWizard(deps configure.Deps, in io.Reader, stdout, stderr io.Writer, dir string) int {
+	_, err := configure.RunWizard(deps, in, stdout)
+	switch {
+	case errors.Is(err, configure.ErrPersonalInRepo):
+		fmt.Fprintf(stderr, "nerv-task configure: %v\n", err)
+		return 2
+	case errors.Is(err, configure.ErrNotInitialized):
+		fmt.Fprintf(stderr, "nerv-task configure: %s is not initialized for nerv-task: run nerv-task init\n", dir)
+		return 1
+	case err != nil:
 		fmt.Fprintf(stderr, "nerv-task configure: %v\n", err)
 		return 1
 	}
