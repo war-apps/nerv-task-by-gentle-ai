@@ -69,7 +69,11 @@ func LayeredPaths(ctx context.Context, r runner.Runner, home, goos, cwd string) 
 
 // checkLocalUntracked refuses a local file that git tracks: it was written
 // by whoever committed it, not by this user, so reading it as the user's
-// own layer would let a repository set anyone's personal keys.
+// own layer would let a repository set anyone's personal keys. It fails
+// closed: a symlinked file or directory, or a git that cannot answer, is
+// refused too. Tracked names are compared case-insensitively, because on a
+// case-insensitive file system a committed TASK.LOCAL.YAML is the file
+// opened as task.local.yaml.
 func checkLocalUntracked(ctx context.Context, r runner.Runner, local string) error {
 	if local == "" {
 		return nil
@@ -77,11 +81,22 @@ func checkLocalUntracked(ctx context.Context, r runner.Runner, local string) err
 	if _, err := os.Lstat(local); err != nil {
 		return nil
 	}
-	root := filepath.Dir(filepath.Dir(local))
-	rel := filepath.ToSlash(filepath.Join(filepath.Base(filepath.Dir(local)), filepath.Base(local)))
-	_, _, code, err := r.Run(ctx, "git", "-C", root, "ls-files", "--error-unmatch", "--", rel)
-	if err == nil && code == 0 {
-		return fmt.Errorf("%s is tracked by git: a local file belongs to one user and must not be committed (run git rm --cached %s)", local, rel)
+	dir := filepath.Dir(local)
+	for _, path := range []string{dir, local} {
+		if err := CheckFileNotSymlink(path); err != nil {
+			return err
+		}
+	}
+	root := filepath.Dir(dir)
+	want := filepath.Base(dir) + "/" + filepath.Base(local)
+	stdout, stderr, code, err := r.Run(ctx, "git", "-C", root, "ls-files", "-z", "--", filepath.Base(dir))
+	if err != nil || code != 0 {
+		return fmt.Errorf("cannot tell whether %s is tracked by git (%s): refusing to read it", local, strings.TrimSpace(stderr))
+	}
+	for _, tracked := range strings.Split(stdout, "\x00") {
+		if strings.EqualFold(tracked, want) {
+			return fmt.Errorf("%s is tracked by git: a local file belongs to one user and must not be committed (run git rm --cached %s)", local, tracked)
+		}
 	}
 	return nil
 }
