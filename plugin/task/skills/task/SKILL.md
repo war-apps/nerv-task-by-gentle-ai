@@ -45,7 +45,11 @@ or `secret` prints as `<redacted>`), `sources` (for each key, the layer
 that set it: `local`, `repo` or `global`) and `warnings`. Each warning
 names a personal key found, and ignored, in the repository file: tell the
 user once and offer `nerv-task migrate`, which removes it there and copies it to
-`task.local.yaml` on a per-key yes (it never runs without the user's yes). A repository
+`task.local.yaml` on a per-key yes typed at a terminal (it never runs
+without the user's yes). Run from an agent, with no terminal, it copies
+nothing and only drops the keys: show `nerv-task migrate --dry-run` first,
+and when the user wants the values kept, ask them to run `nerv-task
+migrate` in their own terminal. A repository
 with no `.ai-workflow/task.yaml` is not initialized: `config show` then
 reports the global layer only.
 

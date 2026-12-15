@@ -53,3 +53,24 @@ func TestReadme_DocumentsScopes(t *testing.T) {
 		"task.local.yaml", "nerv-task config show --json", "--scope", "nerv-task migrate",
 		".ai-workflow/*.local.yaml*", "no backup")
 }
+
+// An agent runs migrate without a terminal, where nothing is copied: the
+// prose must say so and send the user to their own terminal to copy values.
+func TestTaskProse_MigrateFromAgentDropsValues(t *testing.T) {
+	for _, path := range []string{"skills/task/SKILL.md", "commands/setup.md"} {
+		assertContainsAll(t, path, readCore(t, path),
+			"nerv-task migrate --dry-run", "in their own terminal")
+	}
+}
+
+func TestTeamworkManifest_PersonalKeysNeverFromRepository(t *testing.T) {
+	data, err := os.ReadFile("plugin/extensions/task-teamwork/provider.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if strings.Contains(text, "the repository file still wins") {
+		t.Error("provider.yaml still says the repository file wins for scope: user keys")
+	}
+	assertContainsAll(t, "provider.yaml", text, "never from the repository file")
+}

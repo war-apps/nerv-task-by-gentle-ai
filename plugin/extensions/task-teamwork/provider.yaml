@@ -31,9 +31,9 @@ mcp:
     - twprojects-list_projects
     - twprojects-list_tasklists
 
-# Read from providers.teamwork.<key>: the scope: repo keys from the
-# repository's .ai-workflow/task.yaml only, the scope: user keys from the
-# global task.yaml (the repository file still wins when it sets one).
+# Read from providers.teamwork.<key> in the merged configuration
+# (nerv-task config show --json). The scope: user keys are personal: read
+# from the local or global task.yaml only, never from the repository file.
 config:
   - key: assignee_id
     scope: user

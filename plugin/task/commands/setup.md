@@ -112,7 +112,10 @@ on an explicit yes.
 - Last, run `nerv-task config show --json` once more and check that each
   saved key's `values` and `sources` match what was shown. Relay any
   `warnings` (a personal key found in the repository file) and offer
-  `nerv-task migrate`; never run it without a yes.
+  `nerv-task migrate`; never run it without a yes. Show
+  `nerv-task migrate --dry-run` first: run from here, with no terminal, it only drops
+  the keys. To keep their values in `task.local.yaml`, the user runs
+  `nerv-task migrate` in their own terminal and answers each question.
 
 ## 6. Connection
 
