@@ -176,3 +176,22 @@ func TestSet_ReportsOldValueOfTargetFile(t *testing.T) {
 		t.Errorf("result = %+v", res)
 	}
 }
+
+// A cloned repository must not redirect a save through a symlink: the
+// local file, or the .ai-workflow directory itself, pointing elsewhere.
+func TestSet_RefusesSymlinkedRepoFiles(t *testing.T) {
+	deps, p := scopedRepo(t)
+	outside := filepath.Join(t.TempDir(), "victim.yaml")
+	if err := writeFile(outside, "untouched: true\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, p.Local); err != nil {
+		t.Skipf("creating symlinks needs privileges on this machine: %v", err)
+	}
+	if _, err := configure.SetScoped(deps, p, layered.Local, "timer_store=x"); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Errorf("err = %v, want a symlink refusal", err)
+	}
+	if got := read(t, outside); got != "untouched: true\n" {
+		t.Errorf("outside file = %q", got)
+	}
+}

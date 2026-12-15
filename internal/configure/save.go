@@ -104,6 +104,11 @@ func saveItems(deps Deps, paths layered.Paths, scope layered.Layer, items []setI
 	default:
 		return nil, "", fmt.Errorf("unknown scope %q", scope)
 	}
+	if scope != layered.Global {
+		if err := config.CheckRepoWrite(paths.Root, paths.Global, target); err != nil {
+			return nil, "", err
+		}
+	}
 
 	existing, err := os.ReadFile(target)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
