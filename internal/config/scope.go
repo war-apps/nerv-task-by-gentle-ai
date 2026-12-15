@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/war-apps/nerv-kit-by-gentle-ai/layered"
@@ -60,7 +61,29 @@ func LayeredPaths(ctx context.Context, r runner.Runner, home, goos, cwd string) 
 	if !Initialized(p.Root) {
 		p.Repo, p.Local = "", ""
 	}
+	if err := checkLocalUntracked(ctx, r, p.Local); err != nil {
+		return layered.Paths{}, err
+	}
 	return p, nil
+}
+
+// checkLocalUntracked refuses a local file that git tracks: it was written
+// by whoever committed it, not by this user, so reading it as the user's
+// own layer would let a repository set anyone's personal keys.
+func checkLocalUntracked(ctx context.Context, r runner.Runner, local string) error {
+	if local == "" {
+		return nil
+	}
+	if _, err := os.Lstat(local); err != nil {
+		return nil
+	}
+	root := filepath.Dir(filepath.Dir(local))
+	rel := filepath.ToSlash(filepath.Join(filepath.Base(filepath.Dir(local)), filepath.Base(local)))
+	_, _, code, err := r.Run(ctx, "git", "-C", root, "ls-files", "--error-unmatch", "--", rel)
+	if err == nil && code == 0 {
+		return fmt.Errorf("%s is tracked by git: a local file belongs to one user and must not be committed (run git rm --cached %s)", local, rel)
+	}
+	return nil
 }
 
 // ParseScope reads a --scope value.
