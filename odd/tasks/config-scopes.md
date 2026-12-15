@@ -22,13 +22,13 @@ Plan: `docs/superpowers/plans/2026-12-15-config-scopes-task.md` · Design: nerv-
 
 | ID | Specs | Route | Status | Commit |
 |---|---|---|---|---|
-| T1 kit v0.2.0, rules, paths, Initialized | S1-S3 | inline | pending | |
-| T2 `config show` | S1, S2, S4 | inline | pending | |
-| T3 `configure --set --scope`, `--cwd` | S1-S3 | inline | pending | |
-| T4 wizard scope | S3, S4 | inline | pending | |
-| T5 `migrate` | S5 | inline | pending | |
-| T6 prose and docs | S4 | inline | pending | |
-| T7 gate, manual check, record | S1-S5 | inline | pending | |
+| T1 kit v0.2.0, rules, paths, Initialized | S1-S3 | inline | done | b0942e5 |
+| T2 `config show` | S1, S2, S4 | inline | done | 605ac5c |
+| T3 `configure --set --scope`, `--cwd` | S1-S3 | inline | done | 88ebbfb |
+| T4 wizard scope | S3, S4 | inline | done | eb07c49, fix bac3889 |
+| T5 `migrate` | S5 | inline | done | bfba8d7, fix 5f2d1f7 |
+| T6 prose and docs | S4 | inline | done | 5ed880e |
+| T7 gate, manual check, record | S1-S5 | inline | done | gate green, manual check in .assets/temp |
 
 ## Log
 
@@ -37,3 +37,4 @@ Plan: `docs/superpowers/plans/2026-12-15-config-scopes-task.md` · Design: nerv-
 - L3 (incident, T2): the first `config show` tests set HOME and USERPROFILE but not AppData. On Windows, `aiworkflow.UserConfigDir` reads AppData, so the tests overwrote the real `%AppData%\ai-workflow\task.yaml`, which had no backup.
   - Fix: `newScopeWorld` now points AppData and XDG_CONFIG_HOME into the fake home. The full suite left the real file's mtime and md5 unchanged.
   - Recovery: a candidate was rebuilt by running `nerv migrate --user` on a copy of `config.yaml.bak-before-task-migration-20261116-143425` in `.assets/temp/.../recover`. The user approved ("si"); it was copied back. The test-written file was kept as `task.yaml.bak-test-leak-20261215`, and `configure --print` reads the restored file.
+- L4 (2026-12-15): T1-T7 done. Security reviews fixed: repository saves refuse symlinked files (bac3889); migrate copies a repository value into task.local.yaml only on a per-key yes at a terminal, makes no repository backup and backs up an existing local file beside itself (5f2d1f7). Gate: gofmt clean, go vet clean, go test ./... green; the real global task.yaml stayed untouched across runs. Next: final whole-branch review.
