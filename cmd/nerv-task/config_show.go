@@ -71,12 +71,15 @@ func runConfigShow(args []string, stdout, stderr io.Writer, opts cliOptions) int
 }
 
 // discoverProvidersAt lists the embedded providers plus the repository's
-// own under root (none when root is ""). A broken manifest yields none:
-// the caller then treats only the static keys as personal.
+// own under root (none when root is ""). The repository's manifests are
+// untrusted: when they do not parse or collide with an embedded provider,
+// it falls back to the embedded ones, so a committed manifest can never
+// unmark an embedded provider's personal keys.
 func discoverProvidersAt(root string) []*provider.Manifest {
 	manifests, err := provider.Discover(nervtask.ExtensionsFS(), root)
-	if err != nil {
-		return nil
+	if err == nil {
+		return manifests
 	}
-	return manifests
+	embedded, _ := provider.DiscoverEmbedded(nervtask.ExtensionsFS())
+	return embedded
 }
