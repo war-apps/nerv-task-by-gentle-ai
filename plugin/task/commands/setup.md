@@ -30,12 +30,11 @@ English.
      **start over**. Stop and wait.
    - `provider: none`: say task tracking is off in this repository and
      ask whether to turn it on. Stop and wait.
-3. Read the global `task.yaml` (the path `nerv-task configure --print
-   --json` reports as `config_path`; without `nerv-task` on PATH, the
-   skill's §1 paths). Hold:
-   - `defaults`, the user's seed for a new repository file (same shape as
-     the repository file), never applied at run time;
-   - the personal keys it already sets under `providers.<name>.`.
+3. Run `nerv-task config show --json` (the skill's §1) and hold its
+   `values` (what is in effect here: global, repository and local merged)
+   and `sources`. From `nerv-task configure --print --json` hold
+   `defaults`, the user's seed for a new repository file (same shape as
+   the repository file), never applied at run time.
 
 ## 2. Provider
 
@@ -72,10 +71,23 @@ whole repository file as one YAML block:
 - `ask_when_missing`, `subtasks_per_wave`, `events` and `sources` only when
   the user asks for other values than the skill's §1 defaults.
 
-`scope: user` keys (such as `assignee_id`) never go into the repository:
-they belong in the global `task.yaml` under `providers.<name>.`. List the
-ones the global file does not set yet, with their `prompt`, and say
-`nerv-task configure` edits them.
+`scope: user` keys (such as `assignee_id`) and the other personal keys of
+the skill's §1 never go into the repository file. List the ones the
+merged `values` do not set yet, with their `prompt`.
+
+**Where to save.** Before writing, ask once where each group goes, one
+question, default first:
+
+- shared keys: `[r]epository (shared)` (the default, the committed
+  `.ai-workflow/task.yaml`), `[g]lobal` (every initialized repository of
+  this user) or `[l]ocal (only me)` (`.ai-workflow/task.local.yaml`);
+- personal keys: `[g]lobal` (the default) or `[l]ocal (only me)`; never
+  the repository.
+
+Personal keys are saved with `nerv-task configure --set
+providers.<name>.<key>=<value> --scope global|local --cwd <repo>`, never by
+editing a file by hand. A `[l]ocal (only me)` save makes sure
+`.gitignore` holds `.ai-workflow/*.local.yaml*`.
 
 ## 4. Ask only what cannot be detected
 
@@ -94,6 +106,13 @@ on an explicit yes.
 - Otherwise rewrite the whole file. Then read it back and check that it
   parses as YAML and holds what was shown. On any difference, restore the
   previous content and say what went wrong.
+- Shared keys sent to `[g]lobal` or `[l]ocal (only me)`, and every
+  personal key: `nerv-task configure --set <key>=<value> --scope
+  global|local --cwd <repo>`, one key per call.
+- Last, run `nerv-task config show --json` once more and check that each
+  saved key's `values` and `sources` match what was shown. Relay any
+  `warnings` (a personal key found in the repository file) and offer
+  `nerv-task migrate`; never run it without a yes.
 
 ## 6. Connection
 
@@ -108,9 +127,9 @@ available to this session.
 
 ## 7. Next steps
 
-Tell the user, without doing any of it: set the listed `scope: user` keys
-with `nerv-task configure`, commit `.ai-workflow/task.yaml` when ready,
+Tell the user, without doing any of it: set any personal key still unset
+with `nerv-task configure --scope global|local`, commit `.ai-workflow/task.yaml` when ready,
 then run `/task:me`.
 
 Never commit, push, create or change anything in the task provider, or
-edit any file other than `.ai-workflow/task.yaml`.
+edit any file other than `.ai-workflow/task.yaml` by hand (personal and other-layer keys go through `nerv-task configure --set`).
