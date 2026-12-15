@@ -43,6 +43,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runInstall(rest, stdout, stderr)
 	case "configure":
 		return runConfigure(rest, stdout, stderr)
+	case "config":
+		return runConfig(rest, stdout, stderr)
 	case "init":
 		return runInit(rest, stdout, stderr)
 	case "upgrade":

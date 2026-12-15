@@ -17,7 +17,6 @@ import (
 
 	"github.com/war-apps/nerv-kit-by-gentle-ai/runner"
 
-	nervtask "github.com/war-apps/nerv-task-by-gentle-ai"
 	"github.com/war-apps/nerv-task-by-gentle-ai/internal/config"
 	"github.com/war-apps/nerv-task-by-gentle-ai/internal/configure"
 	"github.com/war-apps/nerv-task-by-gentle-ai/internal/provider"
@@ -182,11 +181,7 @@ func discoverProviders() []*provider.Manifest {
 	if err != nil {
 		root = ""
 	}
-	manifests, err := provider.Discover(nervtask.ExtensionsFS(), root)
-	if err != nil {
-		return nil
-	}
-	return manifests
+	return discoverProvidersAt(root)
 }
 
 func resolveGit(home string) configure.GitSettings {
