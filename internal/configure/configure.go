@@ -4,11 +4,19 @@
 package configure
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/war-apps/nerv-kit-by-gentle-ai/layered"
+	"github.com/war-apps/nerv-kit-by-gentle-ai/runner"
+	"github.com/war-apps/nerv-kit-by-gentle-ai/yamldoc"
 
 	"github.com/war-apps/nerv-task-by-gentle-ai/internal/config"
 	"github.com/war-apps/nerv-task-by-gentle-ai/internal/provider"
@@ -20,10 +28,12 @@ import (
 type Deps struct {
 	GlobalPath string
 	Providers  []*provider.Manifest
-	Git        GitSettings
-	Now        func() time.Time
-	Stdin      io.Reader
-	Stdout     io.Writer
+	// Runner runs git for the local file's ignore rule.
+	Runner runner.Runner
+	Git    GitSettings
+	Now    func() time.Time
+	Stdin  io.Reader
+	Stdout io.Writer
 }
 
 func (d Deps) now() time.Time {
@@ -94,47 +104,55 @@ type SetResult struct {
 	New string
 }
 
-// Set parses "key=value" (either a global scalar key, or
-// "<provider>.<key>" for a provider's scope: user config key),
-// validates it against the known schema, and persists it to the global
-// task.yaml.
+// ErrPersonalInRepo refuses a personal key for the repository file: a
+// committed file must never set anyone's personal settings.
+var ErrPersonalInRepo = errors.New("personal key in the repository file")
+
+// ErrNotInitialized refuses a repository or local save outside a
+// repository initialized for nerv-task.
+var ErrNotInitialized = errors.New("repository not initialized for nerv-task")
+
+type personalError struct{ key string }
+
+func (e personalError) Error() string {
+	return e.key + " is personal: save it with --scope local or --scope global"
+}
+
+func (e personalError) Is(target error) bool { return target == ErrPersonalInRepo }
+
+// topLevelKeys are the scalar keys --set accepts outside a provider, with
+// their type; the first three are personal.
+var topLevelKeys = map[string]string{
+	"timer_store":       "string",
+	"stale_after_hours": "int",
+	"rounding_minutes":  "int",
+	"provider":          "string",
+	"ask_when_missing":  "bool",
+	"subtasks_per_wave": "bool",
+}
+
+// Set is SetScoped on the global task.yaml at deps.GlobalPath.
 func Set(deps Deps, kv string) (SetResult, error) {
+	return SetScoped(deps, layered.Paths{Tool: config.Tool, Global: deps.GlobalPath}, layered.Global, kv)
+}
+
+// SetScoped parses "key=value" -- a top-level key (timer_store,
+// stale_after_hours, rounding_minutes, provider, ask_when_missing,
+// subtasks_per_wave) or "<provider>.<key>" for any key an installed
+// provider declares -- validates its value against the key's type, and
+// writes it to the file of scope, keeping the rest of that file byte for
+// byte. A personal key is refused for the repository file
+// (ErrPersonalInRepo); the repository and local files need an initialized
+// repository (ErrNotInitialized). A repository write leaves no backup:
+// git history is that file's backup.
+func SetScoped(deps Deps, paths layered.Paths, scope layered.Layer, kv string) (SetResult, error) {
 	key, value, ok := strings.Cut(kv, "=")
 	if !ok {
 		return SetResult{}, fmt.Errorf("invalid --set %q: want key=value", kv)
 	}
 
-	cfg, _, err := config.LoadGlobal(deps.GlobalPath)
-	if err != nil {
-		return SetResult{}, err
-	}
-
-	var result SetResult
-	result.Key = key
-
-	switch key {
-	case "timer_store":
-		result.Old = cfg.TimerStore
-		cfg.TimerStore = value
-		result.New = value
-	case "stale_after_hours", "rounding_minutes":
-		n, err := strconv.Atoi(value)
-		if err != nil {
-			return SetResult{}, fmt.Errorf("%s: %q is not a valid int", key, value)
-		}
-		if key == "stale_after_hours" {
-			if cfg.StaleAfterHours != nil {
-				result.Old = strconv.Itoa(*cfg.StaleAfterHours)
-			}
-			cfg.StaleAfterHours = &n
-		} else {
-			if cfg.RoundingMinutes != nil {
-				result.Old = strconv.Itoa(*cfg.RoundingMinutes)
-			}
-			cfg.RoundingMinutes = &n
-		}
-		result.New = value
-	default:
+	path, typ := key, topLevelKeys[key]
+	if typ == "" {
 		providerName, configKey, ok := strings.Cut(key, ".")
 		if !ok {
 			return SetResult{}, fmt.Errorf("unknown key %q", key)
@@ -147,30 +165,56 @@ func Set(deps Deps, kv string) (SetResult, error) {
 		if !ok {
 			return SetResult{}, fmt.Errorf("provider %s has no config key %q", providerName, configKey)
 		}
-		if ck.Scope != "user" {
-			return SetResult{}, fmt.Errorf("%s.%s is a scope: repo key; it belongs in the repository's task.yaml (nerv-task init or /task:setup), not the global configuration", providerName, configKey)
-		}
-		typedValue, err := typedConfigValue(ck.Type, value)
-		if err != nil {
-			return SetResult{}, fmt.Errorf("%s.%s: %w", providerName, configKey, err)
-		}
-		if cfg.Providers == nil {
-			cfg.Providers = map[string]map[string]any{}
-		}
-		if cfg.Providers[providerName] == nil {
-			cfg.Providers[providerName] = map[string]any{}
-		}
-		if old, ok := cfg.Providers[providerName][configKey]; ok {
-			result.Old = fmt.Sprint(old)
-		}
-		cfg.Providers[providerName][configKey] = typedValue
-		result.New = fmt.Sprint(typedValue)
+		path, typ = "providers."+providerName+"."+configKey, ck.Type
+	}
+	typed, err := typedConfigValue(typ, value)
+	if err != nil {
+		return SetResult{}, fmt.Errorf("%s: %w", key, err)
 	}
 
-	if _, _, err := config.SaveGlobal(deps.GlobalPath, cfg, deps.now()); err != nil {
+	rules := config.Rules(deps.Providers)
+	if scope == layered.Repo && rules.Personal(strings.ToLower(path)) {
+		return SetResult{}, personalError{key}
+	}
+	target := paths.Global
+	if scope != layered.Global {
+		if paths.Repo == "" {
+			return SetResult{}, ErrNotInitialized
+		}
+		target = paths.Repo
+		if scope == layered.Local {
+			target = paths.Local
+		}
+	}
+
+	result := SetResult{Key: key, New: fmt.Sprint(typed)}
+	if existing, err := os.ReadFile(target); err == nil {
+		result.Old, _ = yamldoc.Parse(string(existing)).Scalar(path)
+	}
+	backups := backupsOf(target)
+	if _, err := layered.Save(context.Background(), deps.Runner, paths, scope, path, result.New, rules, deps.now()); err != nil {
 		return SetResult{}, err
 	}
+	if scope == layered.Repo {
+		for b := range backupsOf(target) {
+			if !backups[b] {
+				if err := os.Remove(b); err != nil {
+					return SetResult{}, err
+				}
+			}
+		}
+	}
 	return result, nil
+}
+
+// backupsOf lists the configure backups next to path.
+func backupsOf(path string) map[string]bool {
+	matches, _ := filepath.Glob(path + ".bak-configure-*")
+	set := map[string]bool{}
+	for _, m := range matches {
+		set[m] = true
+	}
+	return set
 }
 
 func findConfigKey(keys []provider.ConfigKey, key string) (provider.ConfigKey, bool) {
