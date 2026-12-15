@@ -16,6 +16,7 @@ Usage:
   nerv-task install [--with-teamwork] [--no-configure]
   nerv-task configure [--print] [--json] [--set key=value] [--scope global|repo|local] [--cwd <dir>] [--answers <file>]
   nerv-task init [--provider <name>] [--import] [--none]
+  nerv-task migrate [--user] [--dry-run] [--json] [--cwd <dir>]
   nerv-task upgrade [--alpha|--rc]
   nerv-task version [--json]
 
@@ -45,6 +46,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runConfigure(rest, stdout, stderr)
 	case "config":
 		return runConfig(rest, stdout, stderr)
+	case "migrate":
+		return runMigrate(rest, stdout, stderr)
 	case "init":
 		return runInit(rest, stdout, stderr)
 	case "upgrade":

@@ -1,0 +1,122 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/war-apps/nerv-kit-by-gentle-ai/runner"
+
+	"github.com/war-apps/nerv-task-by-gentle-ai/internal/config"
+	"github.com/war-apps/nerv-task-by-gentle-ai/internal/migrate"
+)
+
+const migrateUsage = "usage: nerv-task migrate [--user] [--dry-run] [--json] [--cwd <dir>]\n"
+
+func runMigrate(args []string, stdout, stderr io.Writer) int {
+	return runMigrateWithOptions(args, stdout, stderr, defaultCLIOptions())
+}
+
+// runMigrateWithOptions moves task.yaml settings to the layer they belong
+// in: by default this repository's personal keys from task.yaml to
+// task.local.yaml; with --user, the global file's defaults: seed into its
+// top level. --dry-run reports without writing.
+func runMigrateWithOptions(args []string, stdout, stderr io.Writer, opts cliOptions) int {
+	fs := flag.NewFlagSet("migrate", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	user := fs.Bool("user", false, "")
+	dryRun := fs.Bool("dry-run", false, "")
+	asJSON := fs.Bool("json", false, "")
+	cwd := fs.String("cwd", "", "")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		fmt.Fprint(stderr, migrateUsage)
+		return 2
+	}
+	if opts.Runner == nil {
+		opts.Runner = runner.ExecRunner{}
+	}
+	home, err := runner.HomeDir()
+	if err != nil {
+		fmt.Fprintf(stderr, "nerv-task migrate: %v\n", err)
+		return 1
+	}
+
+	var (
+		rep  migrate.Report
+		file string
+	)
+	if *user {
+		file = config.UserPath(home, goos())
+		var ask func(key, top, def string) (bool, error)
+		if opts.IsTerminal != nil && opts.IsTerminal() {
+			ask = func(key, top, def string) (bool, error) {
+				fmt.Fprintf(stdout, "defaults.%s is %s, the top level has %s: keep [t]op-level or use [d]efaults? [t]: ", key, def, top)
+				line, ok := readAnswerLine(opts.Stdin)
+				if !ok && strings.TrimSpace(line) == "" {
+					return false, errors.New("input closed: nothing written")
+				}
+				answer := strings.ToLower(strings.TrimSpace(line))
+				return answer == "d" || answer == "defaults", nil
+			}
+		}
+		rep, err = migrate.User(file, time.Now(), *dryRun, ask)
+	} else {
+		dir := *cwd
+		if dir == "" {
+			if dir, err = os.Getwd(); err != nil {
+				fmt.Fprintf(stderr, "nerv-task migrate: %v\n", err)
+				return 1
+			}
+		}
+		paths, perr := config.LayeredPaths(context.Background(), opts.Runner, home, goos(), dir)
+		if perr != nil {
+			fmt.Fprintf(stderr, "nerv-task migrate: %v\n", perr)
+			return 1
+		}
+		file = paths.Repo
+		rep, err = migrate.Repo(context.Background(), opts.Runner, paths, discoverProvidersAt(paths.Root), time.Now(), *dryRun)
+		if errors.Is(err, migrate.ErrNotInitialized) {
+			fmt.Fprintf(stderr, "nerv-task migrate: %s is not initialized for nerv-task: run nerv-task init\n", dir)
+			return 1
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "nerv-task migrate: %v\n", err)
+		return 1
+	}
+
+	if *asJSON {
+		if rep.Changes == nil {
+			rep.Changes = []migrate.Change{}
+		}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(rep); err != nil {
+			fmt.Fprintf(stderr, "nerv-task migrate: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	if len(rep.Changes) == 0 {
+		fmt.Fprintf(stdout, "nerv-task migrate: nothing to migrate in %s\n", file)
+		return 0
+	}
+	fmt.Fprintf(stdout, "nerv-task migrate: %s\n", file)
+	for _, c := range rep.Changes {
+		fmt.Fprintf(stdout, "  %s %s: %s -> %s\n", c.Action, c.Key, c.From, c.To)
+	}
+	if *dryRun {
+		fmt.Fprintln(stdout, "dry run: nothing written")
+		return 0
+	}
+	if rep.Backup != "" {
+		fmt.Fprintf(stdout, "Backup: %s\n", rep.Backup)
+	}
+	return 0
+}
