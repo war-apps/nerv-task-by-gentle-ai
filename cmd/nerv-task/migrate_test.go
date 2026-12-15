@@ -24,11 +24,11 @@ func TestMigrate_RepoMovesPersonalKeys(t *testing.T) {
 	w := newScopeWorld(t, true)
 	w.write(t, config.RepoPath(w.repo), "provider: teamwork\ntimer_store: shared\n")
 
-	code, out, errOut := migrateIn(t, false, "", "--cwd", w.repo)
+	code, out, errOut := migrateIn(t, true, "y\n", "--cwd", w.repo)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	for _, want := range []string{"move timer_store: shared -> .ai-workflow/task.local.yaml", "Backup: "} {
+	for _, want := range []string{"timer_store is personal and the repository sets it to shared: copy it to your task.local.yaml? [y/N]: ", "move timer_store: shared -> .ai-workflow/task.local.yaml"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stdout lacks %q:\n%s", want, out)
 		}
@@ -38,13 +38,26 @@ func TestMigrate_RepoMovesPersonalKeys(t *testing.T) {
 	}
 }
 
+func TestMigrate_NonTerminalDropsWithoutCopying(t *testing.T) {
+	w := newScopeWorld(t, true)
+	w.write(t, config.RepoPath(w.repo), "provider: teamwork\ntimer_store: shared\n")
+
+	code, out, errOut := migrateIn(t, false, "", "--cwd", w.repo)
+	if code != 0 || !strings.Contains(out, "  drop timer_store: shared\n") {
+		t.Fatalf("exit %d: %s\n%s", code, out, errOut)
+	}
+	if _, err := os.Stat(w.local()); err == nil {
+		t.Error("local file written without a yes")
+	}
+}
+
 func TestMigrate_DryRunWritesNothing(t *testing.T) {
 	w := newScopeWorld(t, true)
 	original := "provider: teamwork\ntimer_store: shared\n"
 	w.write(t, config.RepoPath(w.repo), original)
 
 	code, out, _ := migrateIn(t, false, "", "--dry-run", "--cwd", w.repo)
-	if code != 0 || !strings.Contains(out, "dry run: nothing written") || !strings.Contains(out, "move timer_store") {
+	if code != 0 || !strings.Contains(out, "dry run: nothing written") || !strings.Contains(out, "drop timer_store: shared") {
 		t.Errorf("exit %d, stdout:\n%s", code, out)
 	}
 	if data, _ := os.ReadFile(config.RepoPath(w.repo)); string(data) != original {

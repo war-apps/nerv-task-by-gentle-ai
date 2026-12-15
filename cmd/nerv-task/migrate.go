@@ -24,8 +24,9 @@ func runMigrate(args []string, stdout, stderr io.Writer) int {
 }
 
 // runMigrateWithOptions moves task.yaml settings to the layer they belong
-// in: by default this repository's personal keys from task.yaml to
-// task.local.yaml; with --user, the global file's defaults: seed into its
+// in: by default it removes this repository's personal keys from task.yaml,
+// copying each to task.local.yaml only on the user's yes at a terminal
+// (the repository file is untrusted); with --user, the global file's defaults: seed into its
 // top level. --dry-run reports without writing.
 func runMigrateWithOptions(args []string, stdout, stderr io.Writer, opts cliOptions) int {
 	fs := flag.NewFlagSet("migrate", flag.ContinueOnError)
@@ -80,7 +81,19 @@ func runMigrateWithOptions(args []string, stdout, stderr io.Writer, opts cliOpti
 			return 1
 		}
 		file = paths.Repo
-		rep, err = migrate.Repo(context.Background(), opts.Runner, paths, discoverProvidersAt(paths.Root), time.Now(), *dryRun)
+		var confirm func(key, value string) (bool, error)
+		if opts.IsTerminal != nil && opts.IsTerminal() {
+			confirm = func(key, value string) (bool, error) {
+				fmt.Fprintf(stdout, "%s is personal and the repository sets it to %s: copy it to your task.local.yaml? [y/N]: ", key, value)
+				line, ok := readAnswerLine(opts.Stdin)
+				if !ok && strings.TrimSpace(line) == "" {
+					return false, errors.New("input closed: nothing written")
+				}
+				answer := strings.ToLower(strings.TrimSpace(line))
+				return answer == "y" || answer == "yes", nil
+			}
+		}
+		rep, err = migrate.Repo(context.Background(), opts.Runner, paths, discoverProvidersAt(paths.Root), time.Now(), *dryRun, confirm)
 		if errors.Is(err, migrate.ErrNotInitialized) {
 			fmt.Fprintf(stderr, "nerv-task migrate: %s is not initialized for nerv-task: run nerv-task init\n", dir)
 			return 1
@@ -109,6 +122,10 @@ func runMigrateWithOptions(args []string, stdout, stderr io.Writer, opts cliOpti
 	}
 	fmt.Fprintf(stdout, "nerv-task migrate: %s\n", file)
 	for _, c := range rep.Changes {
+		if c.To == "" {
+			fmt.Fprintf(stdout, "  %s %s: %s\n", c.Action, c.Key, c.From)
+			continue
+		}
 		fmt.Fprintf(stdout, "  %s %s: %s -> %s\n", c.Action, c.Key, c.From, c.To)
 	}
 	if *dryRun {

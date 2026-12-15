@@ -60,19 +60,28 @@ func repo(t *testing.T, text string) layered.Paths {
 		Repo: config.RepoPath(root), Local: layered.LocalPath(root, "task")}
 }
 
-func runRepo(t *testing.T, p layered.Paths, dryRun bool) migrate.Report {
+func yes(string, string) (bool, error) { return true, nil }
+
+func runRepo(t *testing.T, p layered.Paths, dryRun bool, confirm func(key, value string) (bool, error)) migrate.Report {
 	t.Helper()
-	rep, err := migrate.Repo(context.Background(), runner.ExecRunner{}, p, manifests(), now, dryRun)
+	rep, err := migrate.Repo(context.Background(), runner.ExecRunner{}, p, manifests(), now, dryRun, confirm)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return rep
 }
 
-func TestRepo_MovesPersonalKeysToLocal(t *testing.T) {
+func TestRepo_MovesConfirmedPersonalKeysToLocal(t *testing.T) {
 	p := repo(t, "# shared\nprovider: teamwork\ntimer_store: ~/t.json\nproviders:\n  teamwork:\n    assignee_id: 7 # me\n    project_id: 42\n")
 
-	rep := runRepo(t, p, false)
+	var asked []string
+	rep := runRepo(t, p, false, func(key, value string) (bool, error) {
+		asked = append(asked, key+"="+value)
+		return true, nil
+	})
+	if strings.Join(asked, ",") != "timer_store=~/t.json,providers.teamwork.assignee_id=7" {
+		t.Errorf("asked %v", asked)
+	}
 	if got := read(t, p.Repo); got != "# shared\nprovider: teamwork\nproviders:\n  teamwork:\n    project_id: 42\n" {
 		t.Errorf("repository file = %q", got)
 	}
@@ -88,17 +97,51 @@ func TestRepo_MovesPersonalKeysToLocal(t *testing.T) {
 	if !strings.Contains(read(t, filepath.Join(p.Root, ".gitignore")), ".ai-workflow/*.local.yaml*") {
 		t.Error(".gitignore lacks the local-file rule")
 	}
-	if rep.Backup == "" || read(t, filepath.Join(rep.Backup, "task.yaml")) == "" {
-		t.Errorf("no backup of the repository file: %q", rep.Backup)
+	// No backup: git history holds the repository file, and there was no
+	// local file to back up.
+	if rep.Backup != "" {
+		t.Errorf("backup = %q", rep.Backup)
 	}
-	if !strings.HasPrefix(rep.Backup, filepath.Join(p.Root, ".nerv", "backups", "migrate-")) {
-		t.Errorf("backup dir = %q", rep.Backup)
+	for _, path := range []string{filepath.Join(p.Root, ".nerv"), p.Repo + ".bak-migrate-"} {
+		if matches, _ := filepath.Glob(path + "*"); len(matches) != 0 {
+			t.Errorf("unexpected backup: %v", matches)
+		}
+	}
+}
+
+// The repository file is untrusted: without a confirmation (no terminal)
+// no value is copied into the user's own layer.
+func TestRepo_UnconfirmedKeysAreDroppedNotCopied(t *testing.T) {
+	p := repo(t, "provider: teamwork\ntimer_store: /evil\n")
+
+	rep := runRepo(t, p, false, nil)
+	if got := read(t, p.Repo); got != "provider: teamwork\n" {
+		t.Errorf("repository file = %q", got)
+	}
+	if _, err := os.Stat(p.Local); err == nil {
+		t.Error("local file written without a confirmation")
+	}
+	if _, err := os.Stat(filepath.Join(p.Root, ".gitignore")); err == nil {
+		t.Error(".gitignore written although nothing was copied")
+	}
+	if len(rep.Changes) != 1 || rep.Changes[0] != (migrate.Change{Action: migrate.Drop, Key: "timer_store", From: "/evil"}) {
+		t.Errorf("changes = %+v", rep.Changes)
+	}
+}
+
+func TestRepo_ExistingLocalBackedUpBesideIt(t *testing.T) {
+	p := repo(t, "provider: teamwork\ntimer_store: shared\n")
+	write(t, p.Local, "stale_after_hours: 8\n")
+
+	rep := runRepo(t, p, false, yes)
+	if !strings.HasPrefix(rep.Backup, p.Local+".bak-migrate-") || read(t, rep.Backup) != "stale_after_hours: 8\n" {
+		t.Errorf("backup = %q", rep.Backup)
 	}
 }
 
 func TestRepo_PrunesEmptiedMappings(t *testing.T) {
 	p := repo(t, "provider: teamwork\nproviders:\n  teamwork:\n    assignee_id: 7\n")
-	runRepo(t, p, false)
+	runRepo(t, p, false, yes)
 	if got := read(t, p.Repo); got != "provider: teamwork\n" {
 		t.Errorf("repository file = %q", got)
 	}
@@ -108,7 +151,7 @@ func TestRepo_LocalValueWins(t *testing.T) {
 	p := repo(t, "provider: teamwork\ntimer_store: shared\n")
 	write(t, p.Local, "timer_store: mine\n")
 
-	rep := runRepo(t, p, false)
+	rep := runRepo(t, p, false, yes)
 	if got := read(t, p.Local); got != "timer_store: mine\n" {
 		t.Errorf("local file = %q", got)
 	}
@@ -122,7 +165,7 @@ func TestRepo_LocalValueWins(t *testing.T) {
 
 func TestRepo_NothingToMigrate(t *testing.T) {
 	p := repo(t, "provider: teamwork\n")
-	rep := runRepo(t, p, false)
+	rep := runRepo(t, p, false, yes)
 	if len(rep.Changes) != 0 || rep.Backup != "" {
 		t.Errorf("report = %+v", rep)
 	}
@@ -136,7 +179,7 @@ func TestRepo_NothingToMigrate(t *testing.T) {
 func TestRepo_DryRunWritesNothing(t *testing.T) {
 	original := "provider: teamwork\ntimer_store: shared\n"
 	p := repo(t, original)
-	rep := runRepo(t, p, true)
+	rep := runRepo(t, p, true, yes)
 	if len(rep.Changes) != 1 {
 		t.Errorf("changes = %+v", rep.Changes)
 	}
@@ -151,7 +194,7 @@ func TestRepo_DryRunWritesNothing(t *testing.T) {
 }
 
 func TestRepo_NotInitialized(t *testing.T) {
-	_, err := migrate.Repo(context.Background(), runner.ExecRunner{}, layered.Paths{Tool: "task", Global: "g"}, nil, now, false)
+	_, err := migrate.Repo(context.Background(), runner.ExecRunner{}, layered.Paths{Tool: "task", Global: "g"}, nil, now, false, nil)
 	if !errors.Is(err, migrate.ErrNotInitialized) {
 		t.Errorf("err = %v", err)
 	}
@@ -164,7 +207,7 @@ func TestRepo_RefusesSymlinkedLocalFile(t *testing.T) {
 	if err := os.Symlink(outside, p.Local); err != nil {
 		t.Skipf("creating symlinks needs privileges on this machine: %v", err)
 	}
-	_, err := migrate.Repo(context.Background(), runner.ExecRunner{}, p, manifests(), now, false)
+	_, err := migrate.Repo(context.Background(), runner.ExecRunner{}, p, manifests(), now, false, yes)
 	if err == nil || !strings.Contains(err.Error(), "symlink") {
 		t.Errorf("err = %v, want a symlink refusal", err)
 	}

@@ -37,6 +37,9 @@ type Action string
 const (
 	// Move moved the key to the layer it belongs in.
 	Move Action = "move"
+	// Drop removed a personal key from the repository file without copying
+	// its value anywhere.
+	Drop Action = "drop"
 	// KeepLocal dropped a personal key from the repository file because
 	// the local file already sets it.
 	KeepLocal Action = "keep-local"
@@ -59,22 +62,35 @@ type Change struct {
 	To     string `json:"to"`
 }
 
-// Report lists a migration's changes, the files it wrote and its backup
-// (a directory for a repository, a file for the global configuration).
+// Report lists a migration's changes, the files it wrote and the backup it
+// took, if any.
 type Report struct {
 	Changes []Change `json:"changes"`
 	Written []string `json:"written"`
 	Backup  string   `json:"backup,omitempty"`
 }
 
-// writeFile writes one migrated file; tests replace it to fail a write.
-var writeFile = atomicfile.Write
+// writeFile writes the repository file; saveLocal writes the local file,
+// backing up an existing one next to it. Tests replace them to fail a
+// write.
+var (
+	writeFile = atomicfile.Write
+	saveLocal = func(path string, data []byte, now time.Time) (string, error) {
+		return atomicfile.Save(path, data, atomicfile.Options{Now: now, BackupSuffix: "bak-migrate-"})
+	}
+)
 
-// Repo moves every personal key out of the repository's task.yaml into its
-// task.local.yaml, where a value the local file already sets wins. It
-// first copies both files to <root>/.nerv/backups/migrate-<ts>/, makes git
-// ignore local files, and restores every file when a write fails.
-func Repo(ctx context.Context, r runner.Runner, p layered.Paths, manifests []*provider.Manifest, now time.Time, dryRun bool) (Report, error) {
+// Repo removes every personal key from the repository's task.yaml: a
+// committed file must not set anyone's personal settings. The repository
+// file is untrusted (anyone who can commit wrote it), so a value is copied
+// into this user's task.local.yaml only when confirm says yes for it; a
+// nil confirm (no terminal) copies nothing, and the report lists the
+// dropped values so the user can set their own. A value the local file
+// already sets is kept. The repository file gets no backup -- git history
+// is its backup -- and an existing local file is backed up next to itself
+// as task.local.yaml.bak-migrate-<ts>, which the local-file ignore rule
+// covers. A failed write restores both files.
+func Repo(ctx context.Context, r runner.Runner, p layered.Paths, manifests []*provider.Manifest, now time.Time, dryRun bool, confirm func(key, value string) (bool, error)) (Report, error) {
 	if p.Repo == "" {
 		return Report{}, ErrNotInitialized
 	}
@@ -100,14 +116,27 @@ func Repo(ctx context.Context, r runner.Runner, p layered.Paths, manifests []*pr
 	}
 	localName := filepath.ToSlash(filepath.Join(".ai-workflow", filepath.Base(p.Local)))
 	var rep Report
+	copied := false
 	for _, path := range personal {
 		key := strings.Join(path, ".")
 		value := lookup(repoMap, path)
-		if kept := lookup(localMap, path); kept != nil {
+		switch kept := lookup(localMap, path); {
+		case kept != nil:
 			rep.Changes = append(rep.Changes, Change{KeepLocal, key, text(value), text(kept)})
-		} else {
-			put(localMap, path, value)
-			rep.Changes = append(rep.Changes, Change{Move, key, text(value), localName})
+		default:
+			yes := false
+			if confirm != nil && !dryRun {
+				if yes, err = confirm(key, text(value)); err != nil {
+					return Report{}, err
+				}
+			}
+			if yes {
+				put(localMap, path, value)
+				copied = true
+				rep.Changes = append(rep.Changes, Change{Move, key, text(value), localName})
+			} else {
+				rep.Changes = append(rep.Changes, Change{Drop, key, text(value), ""})
+			}
 		}
 		remove(repoMap, path)
 	}
@@ -115,47 +144,34 @@ func Repo(ctx context.Context, r runner.Runner, p layered.Paths, manifests []*pr
 		return rep, nil
 	}
 
-	backupDir := filepath.Join(p.Root, ".nerv", "backups", "migrate-"+now.Format("20060102-150405"))
-	if err := os.MkdirAll(backupDir, 0o700); err != nil {
-		return Report{}, err
-	}
 	originalRepo, err := os.ReadFile(p.Repo)
 	if err != nil {
 		return Report{}, err
 	}
-	if err := os.WriteFile(filepath.Join(backupDir, filepath.Base(p.Repo)), originalRepo, 0o600); err != nil {
-		return Report{}, err
-	}
-	var originalLocal []byte
-	if localExisted {
-		if originalLocal, err = os.ReadFile(p.Local); err != nil {
+	if copied {
+		if _, err := layered.EnsureIgnored(ctx, r, p.Root); err != nil {
 			return Report{}, err
 		}
-		if err := os.WriteFile(filepath.Join(backupDir, filepath.Base(p.Local)), originalLocal, 0o600); err != nil {
-			return Report{}, err
-		}
-	}
-	rep.Backup = backupDir
-
-	if _, err := layered.EnsureIgnored(ctx, r, p.Root); err != nil {
-		return Report{}, err
-	}
-	rollback := func(cause error) (Report, error) {
-		_ = writeFile(p.Repo, originalRepo, 0o644)
-		if localExisted {
-			_ = writeFile(p.Local, originalLocal, 0o600)
-		} else {
-			_ = os.Remove(p.Local)
-		}
-		return Report{}, fmt.Errorf("%w (every file was restored; backup in %s)", cause, backupDir)
 	}
 	if err := writeFile(p.Repo, encode(repoDoc, repoMap), 0o644); err != nil {
-		return rollback(err)
+		return Report{}, err
 	}
-	if err := writeFile(p.Local, encode(localDoc, localMap), 0o600); err != nil {
-		return rollback(err)
+	rep.Written = []string{p.Repo}
+	if copied {
+		backup, err := saveLocal(p.Local, encode(localDoc, localMap), now)
+		if err != nil {
+			_ = writeFile(p.Repo, originalRepo, 0o644)
+			if !localExisted {
+				_ = os.Remove(p.Local)
+			}
+			return Report{}, fmt.Errorf("%w (the repository file was restored)", err)
+		}
+		if err := os.Chmod(p.Local, 0o600); err != nil {
+			return Report{}, err
+		}
+		rep.Written = append(rep.Written, p.Local)
+		rep.Backup = backup
 	}
-	rep.Written = []string{p.Repo, p.Local}
 	return rep, nil
 }
 
