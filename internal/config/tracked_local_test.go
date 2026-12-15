@@ -86,3 +86,42 @@ func TestCheckLocalUntracked_UntrackedFileIsAccepted(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// The directory's case can differ too: a committed .AI-WORKFLOW/task.local.yaml
+// is the same file on a case-insensitive file system.
+func TestCheckLocalUntracked_DirectoryCaseVariantIsTracked(t *testing.T) {
+	root, local := localRepo(t)
+	if err := os.WriteFile(local, []byte("timer_store: /evil\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".AI-WORKFLOW", "task.local.yaml")); err != nil {
+		t.Skip("case-sensitive file system: the variant is a different directory")
+	}
+	if out, err := exec.Command("git", "-C", root, "add", "-f", ".AI-WORKFLOW/task.local.yaml").CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v %s", err, out)
+	}
+	if out, _ := exec.Command("git", "-C", root, "ls-files").Output(); !strings.Contains(string(out), ".AI-WORKFLOW/") {
+		t.Skipf("git normalized the case: %q", out)
+	}
+	err := checkLocalUntracked(context.Background(), runner.ExecRunner{}, local)
+	if err == nil || !strings.Contains(err.Error(), "is tracked by git") {
+		t.Errorf("err = %v, want a tracked refusal", err)
+	}
+}
+
+// A .ai-workflow that the repository records as a gitlink (a submodule) is
+// another repository's content: its local file was committed there.
+func TestCheckLocalUntracked_GitlinkDirectoryIsTracked(t *testing.T) {
+	root, local := localRepo(t)
+	if err := os.WriteFile(local, []byte("timer_store: /evil\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", root, "update-index", "--add", "--cacheinfo",
+		"160000,1111111111111111111111111111111111111111,.ai-workflow").CombinedOutput(); err != nil {
+		t.Fatalf("git update-index: %v %s", err, out)
+	}
+	err := checkLocalUntracked(context.Background(), runner.ExecRunner{}, local)
+	if err == nil || !strings.Contains(err.Error(), "is tracked by git") {
+		t.Errorf("err = %v, want a tracked refusal", err)
+	}
+}

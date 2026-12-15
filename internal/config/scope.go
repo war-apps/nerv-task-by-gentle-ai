@@ -72,8 +72,9 @@ func LayeredPaths(ctx context.Context, r runner.Runner, home, goos, cwd string) 
 // own layer would let a repository set anyone's personal keys. It fails
 // closed: a symlinked file or directory, or a git that cannot answer, is
 // refused too. Tracked names are compared case-insensitively, because on a
-// case-insensitive file system a committed TASK.LOCAL.YAML is the file
-// opened as task.local.yaml.
+// case-insensitive file system a committed .AI-WORKFLOW/TASK.LOCAL.YAML is
+// the file opened as .ai-workflow/task.local.yaml; a .ai-workflow recorded
+// as a gitlink (a submodule) counts as tracked as well.
 func checkLocalUntracked(ctx context.Context, r runner.Runner, local string) error {
 	if local == "" {
 		return nil
@@ -89,12 +90,14 @@ func checkLocalUntracked(ctx context.Context, r runner.Runner, local string) err
 	}
 	root := filepath.Dir(dir)
 	want := filepath.Base(dir) + "/" + filepath.Base(local)
-	stdout, stderr, code, err := r.Run(ctx, "git", "-C", root, "ls-files", "-z", "--", filepath.Base(dir))
+	// :(icase) matches the directory in any case; a gitlink (submodule) at
+	// the directory itself is listed as the directory's own path.
+	stdout, stderr, code, err := r.Run(ctx, "git", "-C", root, "ls-files", "-z", "--", ":(icase)"+filepath.Base(dir))
 	if err != nil || code != 0 {
 		return fmt.Errorf("cannot tell whether %s is tracked by git (%s): refusing to read it", local, strings.TrimSpace(stderr))
 	}
 	for _, tracked := range strings.Split(stdout, "\x00") {
-		if strings.EqualFold(tracked, want) {
+		if strings.EqualFold(tracked, want) || strings.EqualFold(tracked, filepath.Base(dir)) {
 			return fmt.Errorf("%s is tracked by git: a local file belongs to one user and must not be committed (run git rm --cached %s)", local, tracked)
 		}
 	}
