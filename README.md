@@ -201,7 +201,11 @@ warning.
   your `task.local.yaml` only when you say yes at the terminal.
   `nerv-task migrate --user` turns the global file's old `defaults:` block
   into its top level, asking on each conflict. Neither runs on its own:
-  nerv-task only offers them.
+  nerv-task only offers them. `nerv-task install` and `nerv-task upgrade`
+  offer the `--user` fold when the global file still has `defaults:`
+  (`[y/N]` on a terminal, the command to run otherwise). A local file that
+  git tracks, or a symlinked `.ai-workflow`, is refused before anything is
+  written.
 
 `nerv-task init` writes the repository file for you, seeded from your
 global `defaults:`.

@@ -12,6 +12,7 @@ import (
 	"github.com/war-apps/nerv-kit-by-gentle-ai/runner"
 
 	nervtask "github.com/war-apps/nerv-task-by-gentle-ai"
+	"github.com/war-apps/nerv-task-by-gentle-ai/internal/config"
 	"github.com/war-apps/nerv-task-by-gentle-ai/internal/install"
 	"github.com/war-apps/nerv-task-by-gentle-ai/internal/version"
 )
@@ -82,6 +83,8 @@ func runInstallWithOptions(args []string, stdout, stderr io.Writer, opts cliOpti
 		fmt.Fprintf(stdout, "Disabled %s so /task:* is not duplicated with nerv-task's own plugin.\n", id)
 	}
 
+	// Before the configure offer, so the wizard reads the folded file.
+	offerGlobalMigration(config.UserPath(home, goos()), stdout, opts)
 	offerConfigure(home, installed, *noConfigure, stdout, stderr, opts)
 
 	fmt.Fprintln(stdout, "Restart Claude Code for the change to take effect.")
