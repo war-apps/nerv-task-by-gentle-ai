@@ -144,42 +144,67 @@ Full contract: [`plugin/task/skills/task/SKILL.md`](plugin/task/skills/task/SKIL
 | Command | What it does |
 |---|---|
 | `nerv-task install [--with-teamwork] [--no-configure]` | Materialize and register the plugin marketplace; on a terminal, offers to run `nerv-task configure` once installed; when that same version was already installed, asks `Change the configuration? [y/N]` instead |
-| `nerv-task configure [--print] [--json] [--set key=value] [--answers <file>]` | On a terminal with no flags, runs an interactive wizard: pick which providers to enable, their personal settings, and the timer defaults, with a diff and a confirmation before writing. Without a terminal, prints the current configuration and how to set a key. `--answers <file>` drives the wizard from a file (one answer per line) instead of a real terminal. |
+| `nerv-task configure [--print] [--json] [--set key=value] [--scope global\|repo\|local] [--cwd <dir>] [--answers <file>]` | On a terminal with no flags, runs an interactive wizard: pick which providers to enable, their personal settings, and the timer defaults, with a diff and a confirmation before writing. Without a terminal, prints the current configuration and how to set a key. `--answers <file>` drives the wizard from a file (one answer per line) instead of a real terminal. `--set` saves one key; `--scope` picks the file it goes to (global by default; `repo` and `local` need a repository initialized with `nerv-task init`, and `repo` refuses a personal key). See [Configuration](#configuration). |
 | `nerv-task init [--provider <name>] [--import] [--none]` | Write this repository's own `task.yaml` |
+| `nerv-task config show [--json] [--cwd <dir>]` | Print the merged configuration, where each key came from and the warnings |
+| `nerv-task migrate [--user] [--dry-run] [--json] [--cwd <dir>]` | Move personal keys out of this repository's `task.yaml` (copying each to `task.local.yaml` on your yes), or with `--user` the global `defaults:` block into the top level |
 | `nerv-task upgrade [--alpha\|--rc]` | Replace the binary with the newest release, then reinstall |
 | `nerv-task version [--json]` | Print the binary and task plugin versions |
 
 ## Configuration
 
-Two files, both YAML (see `plugin/task/skills/task/SKILL.md` §1 for the
-full key reference). The repository file wins when both set a key.
+Three layers, all YAML with the same keys (see
+`plugin/task/skills/task/SKILL.md` §1 for the full key reference), merged
+key by key, the highest first:
 
-- **Repository** — `<repo>/.ai-workflow/task.yaml`: the keys below, plus
-  every provider setting whose manifest marks it `scope: repo` (such as a
-  project or tasklist id).
+1. **Local** — `<repo>/.ai-workflow/task.local.yaml`: your own settings
+   for this repository, never committed. Saving to it adds
+   `.ai-workflow/*.local.yaml*` to the repository's `.gitignore`.
+2. **Repository** — `<repo>/.ai-workflow/task.yaml`: shared through git.
+3. **Global** — `<config dir>/ai-workflow/task.yaml`, where `<config dir>`
+   is `$XDG_CONFIG_HOME` (default `~/.config`) on Linux,
+   `~/Library/Application Support` on macOS and `%AppData%` on Windows:
+   the base of every repository initialized with `nerv-task init`. In a
+   repository that is not initialized, the repository and local files are
+   not read at all.
 
-  | Key | Default | Meaning |
-  |---|---|---|
-  | `provider` | the only installed provider | Provider for bare task ids and listings; `none` turns task tracking off here |
-  | `ask_when_missing` | `true` | Ask for a task when a run starts without one |
-  | `subtasks_per_wave` | `false` | Create one subtask per nerv FULL wave |
-  | `events.<event>` | `on` | Per-event switch: `on` or `off` |
-  | `sources` | none | Extra listing sources folded into `/task:me` and `/task:all` |
-  | `providers.<name>.enabled` | `true` | `false` keeps the provider installed but sends it no events |
+Mappings merge key by key; a scalar or a list in a higher layer replaces
+the lower one whole.
 
-- **Global** — `<config dir>/ai-workflow/task.yaml`, where `<config dir>`
-  is `$XDG_CONFIG_HOME` (default `~/.config`) on Linux,
-  `~/Library/Application Support` on macOS and `%AppData%` on Windows;
-  `nerv-task configure --print` shows the path in use. It holds the
-  machine-scoped `timer_store`, `stale_after_hours` and the older
-  `rounding_minutes`, every provider setting marked `scope: user` (such
-  as your own assignee id, set with `nerv-task configure --set
-  <provider>.<key>=<value>`), plus a `defaults:` block that seeds a new
-  repository's file.
+| Key | Default | Meaning |
+|---|---|---|
+| `provider` | the only installed provider | Provider for bare task ids and listings; `none` turns task tracking off here |
+| `ask_when_missing` | `true` | Ask for a task when a run starts without one |
+| `subtasks_per_wave` | `false` | Create one subtask per nerv FULL wave |
+| `events.<event>` | `on` | Per-event switch: `on` or `off` |
+| `sources` | none | Extra listing sources folded into `/task:me` and `/task:all` |
+| `providers.<name>.<key>` | from the provider's manifest | Provider settings |
+| `providers.<name>.enabled` | `true` | `false` keeps the provider installed but sends it no events |
+
+**Personal keys** — `timer_store`, `stale_after_hours`, the older
+`rounding_minutes` and every provider setting whose manifest marks it
+`scope: user` (such as your own assignee id) — are read from the local and
+global layers only. One found in the repository file is ignored with a
+warning.
+
+- `nerv-task config show --json [--cwd <dir>]` prints the merged `values`,
+  the layer each key came from (`sources`) and the `warnings`; secrets
+  print as `<redacted>`.
+- `nerv-task configure --set <key>=<value> --scope global|repo|local`
+  saves one key. Global is the default; `repo` refuses a personal key.
+  A local or global save keeps a backup beside the file; a repository save
+  makes no backup (git history is its backup).
+- On a terminal, `nerv-task configure` asks where to save:
+  `Save to: [g]lobal, [l]ocal (only me) [g]:`.
+- `nerv-task migrate [--dry-run] [--json] [--cwd <dir>]` removes the
+  personal keys from this repository's `task.yaml`, copying each one to
+  your `task.local.yaml` only when you say yes at the terminal.
+  `nerv-task migrate --user` turns the global file's old `defaults:` block
+  into its top level, asking on each conflict. Neither runs on its own:
+  nerv-task only offers them.
 
 `nerv-task init` writes the repository file for you, seeded from your
-global `defaults:`. `nerv-task configure` edits the global file,
-interactively on a terminal.
+global `defaults:`.
 
 ### Timers
 

@@ -18,26 +18,40 @@ answers with one envelope per provider (§6).
 
 ## 1. Configuration
 
-Everything lives in two files (kit `aiworkflow`):
+The configuration comes in three layers, all with the same keys, merged
+key by key, the highest first:
 
-- the **repository** file, `<repo>/.ai-workflow/task.yaml`: `provider`,
-  `ask_when_missing`, `subtasks_per_wave`, `events.<event>`, `sources`, and
-  each `providers.<name>.<key>` whose provider manifest declares
-  `scope: repo` (such as `project_id` or `tasklist_id`), plus
-  `providers.<name>.enabled`;
-- the **global** file (the path `nerv-task configure --print --json`
-  reports as `config_path`: `~/.config/ai-workflow/task.yaml` on Linux,
-  `%AppData%\ai-workflow\task.yaml` on Windows): each
-  `providers.<name>.<key>` whose manifest declares `scope: user` (such as
-  `assignee_id` or `billable`), plus `timer_store`, `stale_after_hours` and
-  the older `rounding_minutes`, which belong to the machine (an assumption
-  of this contract: they are personal, like the `scope: user` keys), and a
-  `defaults:` block (same shape as the repository file) that `nerv-task
-  init` and `/task:setup` seed a new repository file from.
+1. **local**: `<repo>/.ai-workflow/task.local.yaml`, this user's own
+   settings for this repository, never committed (`.gitignore` holds
+   `.ai-workflow/*.local.yaml*`);
+2. **repository**: `<repo>/.ai-workflow/task.yaml`, shared through git;
+3. **global**: the user's `task.yaml` (`~/.config/ai-workflow/task.yaml`
+   on Linux, `%AppData%\ai-workflow\task.yaml` on Windows), the base of
+   every repository initialized for nerv-task.
 
-The repository file always wins when it sets a key the global file also
-sets. Any other key of the global file is ignored there, `provider`
-included.
+Mappings merge key by key; a scalar or a list in a higher layer replaces
+the lower one whole. **Personal** keys are read from the local and global
+layers only, never from the repository file: `timer_store`,
+`stale_after_hours`, `rounding_minutes`, and each `providers.<name>.<key>`
+whose provider manifest declares `scope: user` (such as `assignee_id` or
+`billable`). The global file's `defaults:` block is not configuration: it
+is the seed `nerv-task init` copies into a new repository file
+(`nerv-task migrate --user` offers to turn it into the top level).
+
+**Never read or merge these files by hand.** Run
+`nerv-task config show --json` (add `--cwd <dir>` for another repository). It prints `values`
+(the merged configuration; a key whose name contains `password`, `token`
+or `secret` prints as `<redacted>`), `sources` (for each key, the layer
+that set it: `local`, `repo` or `global`) and `warnings`. Each warning
+names a personal key found, and ignored, in the repository file: tell the
+user once and offer `nerv-task migrate`, which removes it there and copies it to
+`task.local.yaml` on a per-key yes typed at a terminal (it never runs
+without the user's yes). Run from an agent, with no terminal, it copies
+nothing and only drops the keys: show `nerv-task migrate --dry-run` first,
+and when the user wants the values kept, ask them to run `nerv-task
+migrate` in their own terminal. A repository
+with no `.ai-workflow/task.yaml` is not initialized: `config show` then
+reports the global layer only.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -178,7 +192,7 @@ One stop logs one **block**, from `startedAt` to the end.
      `ceil(blockMinutes / rounding) * rounding`, minimum one unit;
    - `rounding` and `billable` come from the provider config
      (`providers.<name>.rounding_minutes` and `.billable`). An older
-     configuration's `rounding_minutes` (global file, no provider
+     configuration's top-level `rounding_minutes` (no provider
      prefix) is still read when the provider key is unset;
    - then create the `openLogs` entry.
 3. **The new block couples** with the entry (its start ≤ the latest end):

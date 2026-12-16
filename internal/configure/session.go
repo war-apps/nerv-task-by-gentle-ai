@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/war-apps/nerv-kit-by-gentle-ai/layered"
 )
 
 // maxInvalidAttempts bounds every re-prompt loop below at 3 attempts, so
@@ -131,4 +133,49 @@ func askTyped(s *session, label, typ, current string) (string, error) {
 		fmt.Fprintf(s.out, "Invalid input. Expected %s.\n", typ)
 	}
 	return current, nil
+}
+
+// scopeChoices are the save scopes as the kit's layered.AskScope words
+// them, in prompt order.
+var scopeChoices = []struct {
+	layer        layered.Layer
+	letter, word string
+	label        string
+}{
+	{layered.Global, "g", "global", "[g]lobal"},
+	{layered.Repo, "r", "repository", "[r]epository (shared)"},
+	{layered.Local, "l", "local", "[l]ocal (only me)"},
+}
+
+// scope asks where to save, listing only allowed, with global as the
+// default; the text is layered.AskScope's. It reads through the session's
+// own scanner (layered.AskScope needs a bufio.Reader of its own, which
+// would read ahead of the wizard's next answers). An invalid answer asks
+// again, up to maxInvalidAttempts times, then saves globally.
+func (s *session) scope(allowed []layered.Layer) (layered.Layer, error) {
+	var labels []string
+	for _, c := range scopeChoices {
+		if slices.Contains(allowed, c.layer) {
+			labels = append(labels, c.label)
+		}
+	}
+	prompt := "Save to: " + strings.Join(labels, ", ") + " [g]: "
+	for attempt := 0; attempt < maxInvalidAttempts; attempt++ {
+		fmt.Fprint(s.out, prompt)
+		line, eof := s.readLine()
+		if eof {
+			return "", ErrInputClosed
+		}
+		ans := strings.ToLower(strings.TrimSpace(line))
+		if ans == "" {
+			return layered.Global, nil
+		}
+		for _, c := range scopeChoices {
+			if (ans == c.letter || ans == c.word) && slices.Contains(allowed, c.layer) {
+				return c.layer, nil
+			}
+		}
+		fmt.Fprintf(s.out, "Invalid input. Allowed: %s.\n", strings.Join(labels, ", "))
+	}
+	return layered.Global, nil
 }

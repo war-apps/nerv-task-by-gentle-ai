@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -15,15 +16,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/war-apps/nerv-kit-by-gentle-ai/layered"
 	"github.com/war-apps/nerv-kit-by-gentle-ai/runner"
 
-	nervtask "github.com/war-apps/nerv-task-by-gentle-ai"
 	"github.com/war-apps/nerv-task-by-gentle-ai/internal/config"
 	"github.com/war-apps/nerv-task-by-gentle-ai/internal/configure"
 	"github.com/war-apps/nerv-task-by-gentle-ai/internal/provider"
 )
 
-const configureUsage = `Usage: nerv-task configure [--print] [--json] [--set key=value] [--answers <file>]
+const configureUsage = `Usage: nerv-task configure [--print] [--json] [--set key=value] [--scope global|repo|local] [--cwd <dir>] [--answers <file>]
 
 With no mode flag: on a terminal, runs the interactive wizard (pick
 which providers to enable, then their personal settings, then
@@ -34,9 +35,19 @@ and how to set a key (no prompts).
 --print            Print the global task.yaml: its config path, values,
                     defaults seed, known providers and git settings.
 --json             Render --print as JSON instead of text.
---set key=value    Set one global key (timer_store, stale_after_hours,
-                    rounding_minutes) or one provider's scope: user key
+--set key=value    Set one key: timer_store, stale_after_hours,
+                    rounding_minutes, provider, ask_when_missing,
+                    subtasks_per_wave, or a provider's key
                     (<provider>.<key>). May be given more than once.
+--scope <scope>    Where --set and the wizard save: global (default, the
+                    base of every repository), repo (this repository's
+                    .ai-workflow/task.yaml, shared through git; never a
+                    personal key) or local (this repository's
+                    .ai-workflow/task.local.yaml, only you; added to
+                    .gitignore). repo and local need a repository
+                    initialized with nerv-task init.
+--cwd <dir>        The repository --scope repo|local saves to (default:
+                    the current directory).
 --answers <file>   Drive the interactive wizard from a file instead of
                     a real terminal, one answer per line. A missing
                     file is treated as empty.
@@ -61,6 +72,8 @@ func runConfigureWithOptions(args []string, stdout, stderr io.Writer, opts cliOp
 	printFlag := fs.Bool("print", false, "")
 	jsonFlag := fs.Bool("json", false, "")
 	answersFlag := fs.String("answers", "", "")
+	scopeFlag := fs.String("scope", "", "")
+	cwdFlag := fs.String("cwd", "", "")
 	var sets stringList
 	fs.Var(&sets, "set", "")
 	if err := fs.Parse(args); err != nil {
@@ -73,15 +86,62 @@ func runConfigureWithOptions(args []string, stdout, stderr io.Writer, opts cliOp
 		fmt.Fprintf(stderr, "nerv-task configure: %v\n", err)
 		return 2
 	}
+	if opts.Runner == nil {
+		opts.Runner = runner.ExecRunner{}
+	}
 	deps := buildConfigureDeps(home, stdout)
+	deps.Runner = opts.Runner
 
-	for _, kv := range sets {
-		result, err := configure.Set(deps, kv)
-		if err != nil {
+	scope := layered.Global
+	if *scopeFlag != "" {
+		if scope, err = config.ParseScope(*scopeFlag); err != nil {
+			fmt.Fprintf(stderr, "nerv-task configure: %v\n", err)
+			return 2
+		}
+		if len(sets) == 0 && (*printFlag || *jsonFlag) {
+			fmt.Fprintln(stderr, "nerv-task configure: --scope applies to --set and the interactive wizard")
+			return 2
+		}
+	}
+
+	dir := *cwdFlag
+	if dir == "" {
+		if dir, err = os.Getwd(); err != nil {
 			fmt.Fprintf(stderr, "nerv-task configure: %v\n", err)
 			return 1
 		}
-		fmt.Fprintf(stdout, "%s: %s -> %s\n", result.Key, orDash(result.Old), result.New)
+	}
+	paths, err := config.LayeredPaths(context.Background(), opts.Runner, home, goos(), dir)
+	if err != nil {
+		fmt.Fprintf(stderr, "nerv-task configure: %v\n", err)
+		return 1
+	}
+	deps.Paths, deps.Scope = paths, layered.Layer(*scopeFlag)
+	deps.Providers = discoverProvidersAt(paths.Root)
+
+	if len(sets) > 0 {
+		for _, kv := range sets {
+			result, err := configure.SetScoped(deps, paths, scope, kv)
+			switch {
+			case errors.Is(err, configure.ErrPersonalInRepo):
+				fmt.Fprintf(stderr, "nerv-task configure: %v\n", err)
+				return 2
+			case errors.Is(err, configure.ErrNotInitialized):
+				fmt.Fprintf(stderr, "nerv-task configure: %s is not initialized for nerv-task: run nerv-task init\n", dir)
+				return 1
+			case err != nil:
+				fmt.Fprintf(stderr, "nerv-task configure: %v\n", err)
+				return 1
+			}
+			line := fmt.Sprintf("%s: %s -> %s", result.Key, orDash(result.Old), result.New)
+			switch scope {
+			case layered.Repo:
+				line += fmt.Sprintf(" [repo: %s]", paths.Repo)
+			case layered.Local:
+				line += fmt.Sprintf(" [local: %s]", paths.Local)
+			}
+			fmt.Fprintln(stdout, line)
+		}
 	}
 
 	flagMode := len(sets) > 0 || *printFlag || *jsonFlag
@@ -102,9 +162,10 @@ func runConfigureWithOptions(args []string, stdout, stderr io.Writer, opts cliOp
 			fmt.Fprintf(stderr, "nerv-task configure: %v\n", err)
 			return 2
 		}
-		return runConfigureWizard(deps, in, stdout, stderr)
+		return runConfigureWizard(deps, in, stdout, stderr, dir)
 	case opts.IsTerminal != nil && opts.IsTerminal():
-		return runConfigureWizard(deps, opts.Stdin, stdout, stderr)
+		deps.AskScope = true
+		return runConfigureWizard(deps, opts.Stdin, stdout, stderr, dir)
 	default:
 		if code := printConfigure(deps, stdout, stderr, false); code != 0 {
 			return code
@@ -116,9 +177,19 @@ func runConfigureWithOptions(args []string, stdout, stderr io.Writer, opts cliOp
 
 // runConfigureWizard runs the interactive wizard against in, reporting
 // ErrInputClosed (a genuinely exhausted reader, such as an --answers
-// file that ran out) as a refusal that wrote nothing.
-func runConfigureWizard(deps configure.Deps, in io.Reader, stdout, stderr io.Writer) int {
-	if _, err := configure.RunWizard(deps, in, stdout); err != nil {
+// file that ran out) as a refusal that wrote nothing. A --scope the
+// wizard cannot use exits 2 (repo: its keys are personal) or 1 (dir is
+// not initialized).
+func runConfigureWizard(deps configure.Deps, in io.Reader, stdout, stderr io.Writer, dir string) int {
+	_, err := configure.RunWizard(deps, in, stdout)
+	switch {
+	case errors.Is(err, configure.ErrPersonalInRepo):
+		fmt.Fprintf(stderr, "nerv-task configure: %v\n", err)
+		return 2
+	case errors.Is(err, configure.ErrNotInitialized):
+		fmt.Fprintf(stderr, "nerv-task configure: %s is not initialized for nerv-task: run nerv-task init\n", dir)
+		return 1
+	case err != nil:
 		fmt.Fprintf(stderr, "nerv-task configure: %v\n", err)
 		return 1
 	}
@@ -182,11 +253,7 @@ func discoverProviders() []*provider.Manifest {
 	if err != nil {
 		root = ""
 	}
-	manifests, err := provider.Discover(nervtask.ExtensionsFS(), root)
-	if err != nil {
-		return nil
-	}
-	return manifests
+	return discoverProvidersAt(root)
 }
 
 func resolveGit(home string) configure.GitSettings {
