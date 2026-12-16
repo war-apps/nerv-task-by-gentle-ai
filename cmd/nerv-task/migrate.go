@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/war-apps/nerv-kit-by-gentle-ai/layered"
 	"github.com/war-apps/nerv-kit-by-gentle-ai/runner"
 
 	"github.com/war-apps/nerv-task-by-gentle-ai/internal/config"
-	"github.com/war-apps/nerv-task-by-gentle-ai/internal/migrate"
 )
 
 const migrateUsage = "usage: nerv-task migrate [--user] [--dry-run] [--json] [--cwd <dir>]\n"
@@ -49,7 +49,7 @@ func runMigrateWithOptions(args []string, stdout, stderr io.Writer, opts cliOpti
 	}
 
 	var (
-		rep  migrate.Report
+		rep  layered.MigrateReport
 		file string
 	)
 	if *user {
@@ -66,7 +66,7 @@ func runMigrateWithOptions(args []string, stdout, stderr io.Writer, opts cliOpti
 				return answer == "d" || answer == "defaults", nil
 			}
 		}
-		rep, err = migrate.User(file, time.Now(), *dryRun, ask)
+		rep, err = layered.FoldDefaults(file, time.Now(), *dryRun, ask)
 	} else {
 		dir := *cwd
 		if dir == "" {
@@ -93,8 +93,8 @@ func runMigrateWithOptions(args []string, stdout, stderr io.Writer, opts cliOpti
 				return answer == "y" || answer == "yes", nil
 			}
 		}
-		rep, err = migrate.Repo(context.Background(), opts.Runner, paths, discoverProvidersAt(paths.Root), time.Now(), *dryRun, confirm)
-		if errors.Is(err, migrate.ErrNotInitialized) {
+		rep, err = layered.MovePersonal(context.Background(), opts.Runner, paths, config.Rules(discoverProvidersAt(paths.Root)), time.Now(), *dryRun, confirm)
+		if errors.Is(err, layered.ErrNotInitialized) {
 			fmt.Fprintf(stderr, "nerv-task migrate: %s is not initialized for nerv-task: run nerv-task init\n", dir)
 			return 1
 		}
@@ -106,7 +106,7 @@ func runMigrateWithOptions(args []string, stdout, stderr io.Writer, opts cliOpti
 
 	if *asJSON {
 		if rep.Changes == nil {
-			rep.Changes = []migrate.Change{}
+			rep.Changes = []layered.MigrateChange{}
 		}
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
