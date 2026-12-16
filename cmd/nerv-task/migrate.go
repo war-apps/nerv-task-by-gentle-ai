@@ -54,19 +54,7 @@ func runMigrateWithOptions(args []string, stdout, stderr io.Writer, opts cliOpti
 	)
 	if *user {
 		file = config.UserPath(home, goos())
-		var ask func(key, top, def string) (bool, error)
-		if opts.IsTerminal != nil && opts.IsTerminal() {
-			ask = func(key, top, def string) (bool, error) {
-				fmt.Fprintf(stdout, "defaults.%s is %s, the top level has %s: keep [t]op-level or use [d]efaults? [t]: ", key, def, top)
-				line, ok := readAnswerLine(opts.Stdin)
-				if !ok && strings.TrimSpace(line) == "" {
-					return false, errors.New("input closed: nothing written")
-				}
-				answer := strings.ToLower(strings.TrimSpace(line))
-				return answer == "d" || answer == "defaults", nil
-			}
-		}
-		rep, err = layered.FoldDefaults(file, time.Now(), *dryRun, ask)
+		rep, err = layered.FoldDefaults(file, time.Now(), *dryRun, foldAsk(stdout, opts))
 	} else {
 		dir := *cwd
 		if dir == "" {
@@ -121,13 +109,7 @@ func runMigrateWithOptions(args []string, stdout, stderr io.Writer, opts cliOpti
 		return 0
 	}
 	fmt.Fprintf(stdout, "nerv-task migrate: %s\n", file)
-	for _, c := range rep.Changes {
-		if c.To == "" {
-			fmt.Fprintf(stdout, "  %s %s: %s\n", c.Action, c.Key, c.From)
-			continue
-		}
-		fmt.Fprintf(stdout, "  %s %s: %s -> %s\n", c.Action, c.Key, c.From, c.To)
-	}
+	printMigrateChanges(stdout, rep)
 	if *dryRun {
 		fmt.Fprintln(stdout, "dry run: nothing written")
 		return 0
@@ -136,4 +118,34 @@ func runMigrateWithOptions(args []string, stdout, stderr io.Writer, opts cliOpti
 		fmt.Fprintf(stdout, "Backup: %s\n", rep.Backup)
 	}
 	return 0
+}
+
+// foldAsk is the question a global fold asks, on a terminal, about a key
+// whose defaults: value differs from the top-level one: true takes the
+// defaults: value. Without a terminal it is nil, which keeps the top
+// level.
+func foldAsk(stdout io.Writer, opts cliOptions) func(key, top, def string) (bool, error) {
+	if opts.IsTerminal == nil || !opts.IsTerminal() {
+		return nil
+	}
+	return func(key, top, def string) (bool, error) {
+		fmt.Fprintf(stdout, "defaults.%s is %s, the top level has %s: keep [t]op-level or use [d]efaults? [t]: ", key, def, top)
+		line, ok := readAnswerLine(opts.Stdin)
+		if !ok && strings.TrimSpace(line) == "" {
+			return false, errors.New("input closed: nothing written")
+		}
+		answer := strings.ToLower(strings.TrimSpace(line))
+		return answer == "d" || answer == "defaults", nil
+	}
+}
+
+// printMigrateChanges lists rep's changes, one per line, indented.
+func printMigrateChanges(stdout io.Writer, rep layered.MigrateReport) {
+	for _, c := range rep.Changes {
+		if c.To == "" {
+			fmt.Fprintf(stdout, "  %s %s: %s\n", c.Action, c.Key, c.From)
+			continue
+		}
+		fmt.Fprintf(stdout, "  %s %s: %s -> %s\n", c.Action, c.Key, c.From, c.To)
+	}
 }

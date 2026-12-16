@@ -12,6 +12,7 @@ import (
 	"github.com/war-apps/nerv-kit-by-gentle-ai/runner"
 	"github.com/war-apps/nerv-kit-by-gentle-ai/selfupgrade"
 
+	"github.com/war-apps/nerv-task-by-gentle-ai/internal/config"
 	"github.com/war-apps/nerv-task-by-gentle-ai/internal/upgrade"
 	"github.com/war-apps/nerv-task-by-gentle-ai/internal/version"
 )
@@ -86,5 +87,10 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	fmt.Fprintf(stdout, "Upgraded nerv-task %s -> %s.\n", result.From, result.To)
+	// The install upgrade re-ran had no terminal and its output is not
+	// shown: the clean-up offer is made here.
+	if home, err := runner.HomeDir(); err == nil {
+		offerGlobalMigration(config.UserPath(home, goos()), stdout, defaultCLIOptions())
+	}
 	return 0
 }

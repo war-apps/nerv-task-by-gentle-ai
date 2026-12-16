@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `nerv-task migrate` offers to move personal keys out of the repository
   file (copying them to the local file only on a yes), and `--user` folds
   the global `defaults:` block into the top level.
+- `nerv-task install` and `nerv-task upgrade` offer that fold when the
+  global `task.yaml` still has a `defaults:` block: `[y/N]` on a terminal,
+  the command to run otherwise.
 
 ### Changed
 
