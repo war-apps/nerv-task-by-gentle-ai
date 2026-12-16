@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Configuration scopes: `task.yaml` resolves from the global, repository
+  and local (`.ai-workflow/task.local.yaml`, git-ignored) layers, key by
+  key. Personal keys are read from the local and global layers only.
+- `nerv-task config show [--json] [--cwd <dir>]` prints the merged
+  configuration, the source layer of each key and its warnings.
+- `nerv-task configure --set ... --scope global|repo|local` and `--cwd`;
+  the terminal wizard asks where to save.
+- `nerv-task migrate` offers to move personal keys out of the repository
+  file (copying them to the local file only on a yes), and `--user` folds
+  the global `defaults:` block into the top level.
+
+### Changed
+
+- Every top-level key of the global `task.yaml` now counts as the base
+  layer, not only the personal ones. A repository's own and local files
+  are read only once it is initialized with `nerv-task init`.
+- `/task:setup`, the `task` skill and the dispatcher read the merged
+  configuration from `nerv-task config show --json`.
+
 ## [1.2.0] - 2026-12-04
 
 ### Added

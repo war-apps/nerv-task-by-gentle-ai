@@ -3,7 +3,6 @@ package configure_test
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -111,17 +110,6 @@ func TestSet_ProviderUserScopeKey_Persists(t *testing.T) {
 	}
 	if out.Values.ProviderValue("teamwork", "assignee_id") != 100 {
 		t.Errorf("assignee_id = %v, want 100", out.Values.ProviderValue("teamwork", "assignee_id"))
-	}
-}
-
-func TestSet_ProviderRepoScopeKey_Refused(t *testing.T) {
-	deps := testDeps(t)
-	_, err := configure.Set(deps, "teamwork.project_id=1")
-	if err == nil {
-		t.Fatal("Set() error = nil, want a refusal for a scope: repo key")
-	}
-	if !strings.Contains(err.Error(), "repo") {
-		t.Errorf("Set() error = %v, want it to mention the repo scope", err)
 	}
 }
 

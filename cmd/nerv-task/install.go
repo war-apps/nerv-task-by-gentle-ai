@@ -120,7 +120,7 @@ func offerConfigure(home, installed string, noConfigure bool, stdout, stderr io.
 	}
 
 	deps := buildConfigureDeps(home, stdout)
-	runConfigureWizard(deps, opts.Stdin, stdout, stderr)
+	runConfigureWizard(deps, opts.Stdin, stdout, stderr, "")
 }
 
 // installedPluginVersion is the version of the task plugin an earlier

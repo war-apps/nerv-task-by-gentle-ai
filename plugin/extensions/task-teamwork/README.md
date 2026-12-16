@@ -35,11 +35,11 @@ repository root README for where `task.yaml` lives):
 ```yaml
 providers:
   teamwork:
-    assignee_id: 100          # your Teamwork user id (global task.yaml)
-    default_project_id: 1     # default project for new tasks (global task.yaml)
-    default_tasklist_id: 2    # default tasklist for new tasks (global task.yaml)
-    project_id: 1             # this repository's project (repo task.yaml)
-    tasklist_id: 2            # this repository's tasklist (repo task.yaml)
+    assignee_id: 100          # your Teamwork user id (personal: global or local task.yaml)
+    default_project_id: 1     # default project for new tasks (personal: global or local task.yaml)
+    default_tasklist_id: 2    # default tasklist for new tasks (personal: global or local task.yaml)
+    project_id: 1             # this repository's project (shared: repo task.yaml, or the global one)
+    tasklist_id: 2            # this repository's tasklist (shared: repo task.yaml, or the global one)
     rounding_minutes: 15
     billable: false
 ```

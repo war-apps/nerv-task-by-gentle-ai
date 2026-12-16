@@ -10,6 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/war-apps/nerv-kit-by-gentle-ai/layered"
+	"github.com/war-apps/nerv-kit-by-gentle-ai/runner"
+
 	"github.com/war-apps/nerv-task-by-gentle-ai/internal/config"
 	"github.com/war-apps/nerv-task-by-gentle-ai/internal/provider"
 )
@@ -20,10 +23,21 @@ import (
 type Deps struct {
 	GlobalPath string
 	Providers  []*provider.Manifest
-	Git        GitSettings
-	Now        func() time.Time
-	Stdin      io.Reader
-	Stdout     io.Writer
+	// Runner runs git for the local file's ignore rule.
+	Runner runner.Runner
+	// Paths are task.yaml's three files for the wizard; zero means the
+	// global file at GlobalPath only.
+	Paths layered.Paths
+	// Scope is where the wizard saves; "" asks when AskScope is set and
+	// Paths has a repository, and otherwise saves globally.
+	Scope layered.Layer
+	// AskScope lets the wizard ask where to save: a real terminal, never
+	// an --answers file.
+	AskScope bool
+	Git      GitSettings
+	Now      func() time.Time
+	Stdin    io.Reader
+	Stdout   io.Writer
 }
 
 func (d Deps) now() time.Time {
@@ -94,83 +108,30 @@ type SetResult struct {
 	New string
 }
 
-// Set parses "key=value" (either a global scalar key, or
-// "<provider>.<key>" for a provider's scope: user config key),
-// validates it against the known schema, and persists it to the global
-// task.yaml.
+// Set is SetScoped on the global task.yaml at deps.GlobalPath.
 func Set(deps Deps, kv string) (SetResult, error) {
+	return SetScoped(deps, layered.Paths{Tool: config.Tool, Global: deps.GlobalPath}, layered.Global, kv)
+}
+
+// SetScoped parses "key=value" -- a top-level key (timer_store,
+// stale_after_hours, rounding_minutes, provider, ask_when_missing,
+// subtasks_per_wave) or "<provider>.<key>" for any key an installed
+// provider declares -- validates its value against the key's type, and
+// writes it to the file of scope (see saveItems).
+func SetScoped(deps Deps, paths layered.Paths, scope layered.Layer, kv string) (SetResult, error) {
 	key, value, ok := strings.Cut(kv, "=")
 	if !ok {
 		return SetResult{}, fmt.Errorf("invalid --set %q: want key=value", kv)
 	}
-
-	cfg, _, err := config.LoadGlobal(deps.GlobalPath)
+	item, err := deps.parseItem(key, value)
 	if err != nil {
 		return SetResult{}, err
 	}
-
-	var result SetResult
-	result.Key = key
-
-	switch key {
-	case "timer_store":
-		result.Old = cfg.TimerStore
-		cfg.TimerStore = value
-		result.New = value
-	case "stale_after_hours", "rounding_minutes":
-		n, err := strconv.Atoi(value)
-		if err != nil {
-			return SetResult{}, fmt.Errorf("%s: %q is not a valid int", key, value)
-		}
-		if key == "stale_after_hours" {
-			if cfg.StaleAfterHours != nil {
-				result.Old = strconv.Itoa(*cfg.StaleAfterHours)
-			}
-			cfg.StaleAfterHours = &n
-		} else {
-			if cfg.RoundingMinutes != nil {
-				result.Old = strconv.Itoa(*cfg.RoundingMinutes)
-			}
-			cfg.RoundingMinutes = &n
-		}
-		result.New = value
-	default:
-		providerName, configKey, ok := strings.Cut(key, ".")
-		if !ok {
-			return SetResult{}, fmt.Errorf("unknown key %q", key)
-		}
-		m := deps.findProvider(providerName)
-		if m == nil {
-			return SetResult{}, fmt.Errorf("provider %q is not installed", providerName)
-		}
-		ck, ok := findConfigKey(m.Config, configKey)
-		if !ok {
-			return SetResult{}, fmt.Errorf("provider %s has no config key %q", providerName, configKey)
-		}
-		if ck.Scope != "user" {
-			return SetResult{}, fmt.Errorf("%s.%s is a scope: repo key; it belongs in the repository's task.yaml (nerv-task init or /task:setup), not the global configuration", providerName, configKey)
-		}
-		typedValue, err := typedConfigValue(ck.Type, value)
-		if err != nil {
-			return SetResult{}, fmt.Errorf("%s.%s: %w", providerName, configKey, err)
-		}
-		if cfg.Providers == nil {
-			cfg.Providers = map[string]map[string]any{}
-		}
-		if cfg.Providers[providerName] == nil {
-			cfg.Providers[providerName] = map[string]any{}
-		}
-		if old, ok := cfg.Providers[providerName][configKey]; ok {
-			result.Old = fmt.Sprint(old)
-		}
-		cfg.Providers[providerName][configKey] = typedValue
-		result.New = fmt.Sprint(typedValue)
-	}
-
-	if _, _, err := config.SaveGlobal(deps.GlobalPath, cfg, deps.now()); err != nil {
+	results, _, err := saveItems(deps, paths, scope, []setItem{item})
+	if err != nil {
 		return SetResult{}, err
 	}
-	return result, nil
+	return results[0], nil
 }
 
 func findConfigKey(keys []provider.ConfigKey, key string) (provider.ConfigKey, bool) {

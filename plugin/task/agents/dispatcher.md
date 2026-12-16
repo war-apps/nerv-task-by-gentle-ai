@@ -18,8 +18,9 @@ The launch prompt carries:
 EVENT: <event>
 PAYLOAD: <the §6.1 payload, YAML>
 
-It also carries the resolved task configuration (§1: the repository
-task.yaml, plus the personal keys of the global task.yaml) and git
+It also carries the resolved task configuration (§1: the `values` of
+`nerv-task config show --json`, the global, repository and local
+`task.yaml` merged; when the prompt lacks it, run that command) and git
 settings (§1, §9: built-in defaults, overridden by nerv's own `git:`
 block when present).
 
