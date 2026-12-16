@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/war-apps/nerv-kit-by-gentle-ai/layered"
 	"github.com/war-apps/nerv-kit-by-gentle-ai/runner"
@@ -72,7 +74,7 @@ func runMigrateWithOptions(args []string, stdout, stderr io.Writer, opts cliOpti
 		var confirm func(key, value string) (bool, error)
 		if opts.IsTerminal != nil && opts.IsTerminal() {
 			confirm = func(key, value string) (bool, error) {
-				fmt.Fprintf(stdout, "%s is personal and the repository sets it to %s: copy it to your task.local.yaml? [y/N]: ", key, value)
+				fmt.Fprintf(stdout, "%s is personal and the repository sets it to %s: copy it to your task.local.yaml? [y/N]: ", terminalText(key), terminalText(value))
 				line, ok := readAnswerLine(opts.Stdin)
 				if !ok && strings.TrimSpace(line) == "" {
 					return false, errors.New("input closed: nothing written")
@@ -129,7 +131,7 @@ func foldAsk(stdout io.Writer, opts cliOptions) func(key, top, def string) (bool
 		return nil
 	}
 	return func(key, top, def string) (bool, error) {
-		fmt.Fprintf(stdout, "defaults.%s is %s, the top level has %s: keep [t]op-level or use [d]efaults? [t]: ", key, def, top)
+		fmt.Fprintf(stdout, "defaults.%s is %s, the top level has %s: keep [t]op-level or use [d]efaults? [t]: ", terminalText(key), terminalText(def), terminalText(top))
 		line, ok := readAnswerLine(opts.Stdin)
 		if !ok && strings.TrimSpace(line) == "" {
 			return false, errors.New("input closed: nothing written")
@@ -143,9 +145,21 @@ func foldAsk(stdout io.Writer, opts cliOptions) func(key, top, def string) (bool
 func printMigrateChanges(stdout io.Writer, rep layered.MigrateReport) {
 	for _, c := range rep.Changes {
 		if c.To == "" {
-			fmt.Fprintf(stdout, "  %s %s: %s\n", c.Action, c.Key, c.From)
+			fmt.Fprintf(stdout, "  %s %s: %s\n", c.Action, terminalText(c.Key), terminalText(c.From))
 			continue
 		}
-		fmt.Fprintf(stdout, "  %s %s: %s -> %s\n", c.Action, c.Key, c.From, c.To)
+		fmt.Fprintf(stdout, "  %s %s: %s -> %s\n", c.Action, terminalText(c.Key), terminalText(c.From), terminalText(c.To))
 	}
+}
+
+// terminalText is s as it may be printed: quoted (its control characters
+// escaped) when it holds any, so a repository's value never drives the
+// user's terminal.
+func terminalText(s string) string {
+	for _, r := range s {
+		if !unicode.IsPrint(r) && r != ' ' {
+			return strconv.Quote(s)
+		}
+	}
+	return s
 }

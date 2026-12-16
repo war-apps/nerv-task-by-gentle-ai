@@ -38,6 +38,24 @@ func TestMigrate_RepoMovesPersonalKeys(t *testing.T) {
 	}
 }
 
+// A repository value with control characters (a terminal escape sequence)
+// is printed quoted, never raw.
+func TestMigrate_EscapesControlCharacters(t *testing.T) {
+	w := newScopeWorld(t, true)
+	w.write(t, config.RepoPath(w.repo), "provider: teamwork\ntimer_store: \"t\\e[2Jx\"\n")
+
+	code, out, errOut := migrateIn(t, true, "n\n", "--cwd", w.repo)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if strings.ContainsAny(out, "\x1b") {
+		t.Errorf("stdout carries raw control characters: %q", out)
+	}
+	if !strings.Contains(out, `"t\x1b[2Jx"`) {
+		t.Errorf("stdout lacks the quoted value: %q", out)
+	}
+}
+
 func TestMigrate_NonTerminalDropsWithoutCopying(t *testing.T) {
 	w := newScopeWorld(t, true)
 	w.write(t, config.RepoPath(w.repo), "provider: teamwork\ntimer_store: shared\n")
