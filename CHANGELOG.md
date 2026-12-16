@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-16
+
 ### Added
 
 - Configuration scopes: `task.yaml` resolves from the global, repository
@@ -30,6 +32,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are read only once it is initialized with `nerv-task init`.
 - `/task:setup`, the `task` skill and the dispatcher read the merged
   configuration from `nerv-task config show --json`.
+
+### Security
+
+- A `task.local.yaml` that git tracks is refused: the local file holds
+  one user's personal keys and never travels with the repository.
+- `nerv-task configure` refuses a repository save redirected through a
+  symlink.
+- `nerv-task migrate` prints repository values holding control
+  characters quoted, so a cloned repository's `task.yaml` cannot reach
+  the terminal with a raw escape sequence.
 
 ## [1.2.0] - 2026-12-04
 
